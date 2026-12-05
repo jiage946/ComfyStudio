@@ -61,12 +61,15 @@ const cvLinked = (id, slot) => CV.links.find(l => l.to.node === id && l.to.slot 
 const inputUrl = (name) => `/api/file?name=${encodeURIComponent(name)}&subfolder=&type=input`;
 const CV_STEP = ['sd', 'flux', 'qwen', 'qwenEdit', 'tryon', 'fluxFill', 'outpaint', 'wanT2V', 'wanI2V', 'flf2v', 'svd', 'zimage', 'controlnet', 'h3Image', 'portrait'];
 const CV_CFG = ['sd', 'flux', 'qwen', 'qwenEdit', 'tryon', 'wanT2V', 'wanI2V', 'flf2v', 'svd', 'zimage', 'h3Image', 'portrait'];
-const CV_LAB = { model: '模型', __ratio: '比例', seconds: '时长', frames: '帧数', duration: '时长', refSize: '参考图模式', shot: '构图', steps: '步数', cfg: 'CFG', task: '识别模式', threshold: '阈值', scale: '放大倍数', controlType: '控制类型', lyrics: '歌词' };
+const CV_LAB = { model: '模型', __ratio: '比例', mp: '分辨率', accel: '加速方式', seconds: '时长', frames: '帧数', duration: '时长', refSize: '参考图模式', shot: '构图', steps: '步数', cfg: 'CFG', task: '识别模式', threshold: '阈值', scale: '放大倍数', controlType: '控制类型', lyrics: '歌词' };
+/* MiniMax 官方档位：w=ceil(√(MP·ar)/32)·32，h 取整到 32（与工作室一致） */
+const cvMpWH = (arW, arH, mp) => { const ar = arW / arH; const w = Math.ceil(Math.sqrt(mp * 1e6 * ar) / 32) * 32; const h = Math.max(32, Math.round(w / ar / 32) * 32); return [w, h]; };
 function cvFields(f) {
   const F = [];
   if (f.lyrics) F.push({ k: 'lyrics', t: 'ta', ph: '歌词（留空自动生成）' });
   if (f.models && f.models.length > 1) F.push({ k: 'model', t: 'sel', opts: f.models.map(m => [m.v, m.label]) });
   if (f.ratios) F.push({ k: '__ratio', t: 'sel', opts: f.ratios.map(r => [r[1] + 'x' + r[2], r[0]]) });
+  if (f.mp) F.push({ k: 'mp', t: 'sel', opts: f.mp.map(m => [m, m + 'MP']) });
   if (f.controls) F.push({ k: 'controlType', t: 'sel', opts: f.controls.map(c => [c.v, c.label]) });
   if (f.scales) F.push({ k: 'scale', t: 'sel', opts: f.scales.map(s => [s, s + '×']) });
   if (f.seconds) F.push({ k: 'seconds', t: 'sel', opts: f.seconds.map(s => [s, s + '秒']) });
@@ -78,7 +81,7 @@ function cvFields(f) {
   if (CV_CFG.includes(f.kind)) F.push({ k: 'cfg', t: 'num' });
   if (f.kind === 'describe') F.push({ k: 'task', t: 'sel', opts: [['zh_vision', '中文详述'], ['more_detailed_caption', '超详英文'], ['detailed_caption', '详细英文'], ['caption', '一句话英文']] });
   if (f.kind === 'tagger') F.push({ k: 'threshold', t: 'num' });
-  if (f.turbo) F.push({ k: 'turbo', t: 'chk', lab: '⚡ Turbo 加速' });
+  if (f.turbo) F.push({ k: 'accel', t: 'sel', opts: [['turbo', '⚡官方 Turbo'], ['pika', '🟣 Pika Flex'], ['off', '🐢 原速']] });
   return F;
 }
 function cvParam(n, k) { const f = cvFeat(n.feat); return n.params[k] !== undefined ? n.params[k] : defaultForm(f)[k]; }
@@ -90,7 +93,7 @@ function cvSummary(n) {
   if (f.durations) bits.push(cvParam(n, 'duration') + '秒');
   if (f.scales) bits.push(cvParam(n, 'scale') + '×');
   if (CV_STEP.includes(f.kind)) bits.push(cvParam(n, 'steps') + '步');
-  if (f.turbo) bits.push(cvParam(n, 'turbo') ? 'Turbo' : '高质量');
+  if (f.turbo) bits.push({ turbo: 'Turbo', pika: 'Pika', off: '原速' }[cvParam(n, 'accel')] || (cvParam(n, 'turbo') ? 'Turbo' : '高质量'));
   return bits.join(' · ') || '参数设置';
 }
 
@@ -214,7 +217,7 @@ function cvNodeHtml(n) {
   const cardW = Math.round(w * sc), cardH = Math.round(h * sc);
   const st = n.status === 'run' ? '<span class="cv-ts run">运行中…</span>' : n.status === 'err' ? `<span class="cv-ts err" title="${esc(n.err || '')}">失败</span>` : n.status === 'done' ? '<span class="cv-ts ok">✓</span>' : '';
   return `
-  ${sel ? `<div class="cv-tools">${r ? `<button data-t="dl" title="下载">⬇</button>` : ''}<button data-t="del" title="删除">🗑</button></div>` : ''}
+  ${sel ? `<div class="cv-tools">${r && r.kind !== 'text' ? `<button data-t="dl" title="下载">⬇</button>` : ''}<button data-t="del" title="删除">🗑</button></div>` : ''}
   <div class="cv-title"><b>${esc(f.title)}</b>${st}</div>
   <div class="cv-card${sel ? ' sel' : ''}" style="height:${cardH}px;width:${cardW}px${cardW < 270 ? ';margin:0 auto' : ''}">
     ${cvPreviewHtml(n)}
@@ -486,7 +489,7 @@ function cvBindNode(el, n) {
   $$('.cv-tools button', el).forEach(b => b.addEventListener('click', (e) => {
     e.stopPropagation();
     if (b.dataset.t === 'del') cvDeleteNode(n);
-    if (b.dataset.t === 'dl') { const prim = cvPrimary(n); const r = prim && n.out.find(x => x.kind === prim); if (r) window.open(fileUrl(r, true), '_blank'); }
+    if (b.dataset.t === 'dl') { const prim = cvPrimary(n); const r = prim && n.out.find(x => x.kind === prim); if (r) dlResult(r); }
   }));
 }
 function cvDeleteNode(n) {
@@ -541,7 +544,11 @@ function cvSettings(n) {
   const groups = cvFields(f).map(fd => {
     const v = cvParam(n, fd.k);
     if (fd.t === 'sel') {
-      return `<div class="cv-fg"><label>${esc(CV_LAB[fd.k] || fd.k)}</label><div class="cv-chips">${fd.opts.map(o => `<button class="cv-chip ${String(o[0]) === String(v) ? 'on' : ''}" data-k="${fd.k}" data-v="${esc(String(o[0]))}">${esc(o[1])}</button>`).join('')}</div></div>`;
+      const on = (o) => {
+        if (fd.k === '__ratio') { const [ow, oh] = o[0].split('x').map(Number); return f.mp ? Math.abs(cvParam(n, 'w') * oh - cvParam(n, 'h') * ow) < cvParam(n, 'h') * oh * 0.03 : (ow === cvParam(n, 'w') && oh === cvParam(n, 'h')); }
+        return String(o[0]) === String(v);
+      };
+      return `<div class="cv-fg"><label>${esc(CV_LAB[fd.k] || fd.k)}</label><div class="cv-chips">${fd.opts.map(o => `<button class="cv-chip ${on(o) ? 'on' : ''}" data-k="${fd.k}" data-v="${esc(String(o[0]))}">${esc(o[1])}</button>`).join('')}</div></div>`;
     }
     if (fd.t === 'num') return `<div class="cv-fg"><label>${esc(CV_LAB[fd.k] || fd.k)}</label><input type="number" class="cv-fi" data-k="${fd.k}" value="${esc(String(v ?? ''))}" ${fd.k === 'threshold' ? 'step="0.05"' : ''}></div>`;
     if (fd.t === 'chk') return `<div class="cv-fg row"><label>${esc(fd.lab)}</label><button class="cv-switch ${v ? 'on' : ''}" data-k="${fd.k}"><i></i></button></div>`;
@@ -552,7 +559,17 @@ function cvSettings(n) {
   el.hidden = false;
   $('#cvSetX').onclick = () => { cvSettingsFor = null; el.hidden = true; };
   $$('.cv-chip', el).forEach(c => c.onclick = () => {
-    if (c.dataset.k === '__ratio') { const [w, h] = c.dataset.v.split('x').map(Number); n.params.w = w; n.params.h = h; }
+    if (c.dataset.k === '__ratio') {
+      const [rw, rh] = c.dataset.v.split('x').map(Number);
+      if (f.mp) { const [w, h] = cvMpWH(rw, rh, cvParam(n, 'mp') || 0.98); n.params.w = w; n.params.h = h; n.params.ar = c.dataset.v; }
+      else { n.params.w = rw; n.params.h = rh; }
+    }
+    else if (c.dataset.k === 'mp') {
+      n.params.mp = +c.dataset.v;
+      const [rw, rh] = String(n.params.ar || (f.ratios[0][1] + 'x' + f.ratios[0][2])).split('x').map(Number);
+      const [w, h] = cvMpWH(rw, rh, n.params.mp);
+      n.params.w = w; n.params.h = h;
+    }
     else if (['scale', 'seconds', 'frames', 'duration'].includes(c.dataset.k)) n.params[c.dataset.k] = +c.dataset.v;
     else n.params[c.dataset.k] = c.dataset.v;
     cvSave(); cvRenderOne(n);
@@ -571,6 +588,7 @@ function cvMenuOutside(e) { if (cvMenuEl && !cvMenuEl.contains(e.target)) cvClos
 function cvRefMenu(kind, fromNode, wx, wy, cx, cy) {
   cvCloseMenu(); cvClosePicker();
   const accept = state.features.filter(f => {
+    if (!featOk(f)) return false;
     if (f.inputs?.mask) return false;
     if (kind === 'text') return !NO_PROMPT.includes(f.kind);
     const pseudo = { id: 'x', feat: f.id };
@@ -607,27 +625,34 @@ function cvPicker(wx, wy) {
   cvClosePicker(); cvCloseMenu();
   cvPickEl = document.createElement('div');
   cvPickEl.className = 'cv-pickmodal';
-  const list = (q) => {
-    const fs = state.features.filter(f => !q || (f.title + ' ' + (f.desc || '') + ' ' + f.id).toLowerCase().includes(q.toLowerCase()));
-    const byCat = {};
-    fs.forEach(f => (byCat[f.cat] = byCat[f.cat] || []).push(f));
-    cvPickEl.querySelector('.cv-pk-list').innerHTML = Object.entries(byCat).map(([c, arr]) =>
-      `<div class="cv-pk-cat">${esc(state.cats.find(x => x.id === c)?.name || (c === 'util' ? '工具' : c))}</div>` +
-      arr.map(f => `<div class="cv-pk-item" data-f="${f.id}"><span class="cv-pk-ic">${f.icon || '🧩'}</span><div><b>${esc(f.title)}</b><small>${esc((f.desc || '').slice(0, 30))}</small></div>${f.inputs?.mask ? '<i class="cv-pk-mask">蒙版</i>' : ''}</div>`).join('')).join('') || '<div class="cv-pk-empty">没有匹配的功能</div>';
+  let cat = null, qy = '';
+  const catName = (c) => esc(state.cats.find(x => x.id === c)?.name || (c === 'util' ? '工具' : c));
+  const list = () => {
+    const fs = state.features.filter(f => featOk(f) && f.cat === cat && (!qy || (f.title + ' ' + (f.desc || '') + ' ' + f.id).toLowerCase().includes(qy.toLowerCase())));
+    cvPickEl.querySelector('.cv-pk-list').innerHTML = fs.map(f => `<div class="cv-pk-item" data-f="${f.id}"><span class="cv-pk-ic">${f.icon || '🧩'}</span><div><b>${esc(f.title)}</b><small>${esc((f.desc || '').slice(0, 30))}</small></div>${f.inputs?.mask ? '<i class="cv-pk-mask">蒙版</i>' : ''}</div>`).join('') || '<div class="cv-pk-empty">没有匹配的功能</div>';
     $$('.cv-pk-item', cvPickEl).forEach(it => it.onclick = () => {
       CV.nodes.push({ id: 'n' + (CV.seq++), feat: it.dataset.f, x: wx, y: wy, params: {}, uploads: {}, out: [], status: 'idle' });
       CV.sel = 'n' + (CV.seq - 1);
       cvSave(); cvClosePicker(); cvRenderNodes(); cvRenderDock(); cvSettings(cvNode(CV.sel));
     });
   };
+  const tabs = () => {
+    const cats = [];
+    state.features.forEach(f => { if (featOk(f) && !cats.includes(f.cat)) cats.push(f.cat); });
+    cats.sort((a, b) => (a === 'util' ? 1 : 0) - (b === 'util' ? 1 : 0));
+    if (!cat || !cats.includes(cat)) cat = cats[0];
+    cvPickEl.querySelector('.cv-pk-tabs').innerHTML = cats.map(c => `<button class="cv-pk-tab${cat === c ? ' on' : ''}" data-c="${esc(c)}">${catName(c)}</button>`).join('');
+    $$('.cv-pk-tab', cvPickEl).forEach(b => b.onclick = () => { cat = b.dataset.c; tabs(); list(); });
+  };
   cvPickEl.innerHTML = `<div class="cv-pk-head"><b>选择节点</b><button id="cvPkX">✕</button></div>
     <input class="cv-pk-search" placeholder="搜索功能…（回车创建第一个）">
+    <div class="cv-pk-tabs"></div>
     <div class="cv-pk-list"></div>`;
   document.body.appendChild(cvPickEl);
-  list('');
+  tabs(); list();
   $('#cvPkX').onclick = cvClosePicker;
   const inp = cvPickEl.querySelector('.cv-pk-search');
-  inp.oninput = () => list(inp.value.trim());
+  inp.oninput = () => { qy = inp.value.trim(); list(); };
   inp.onkeydown = (e) => {
     if (e.key === 'Enter') { const first = cvPickEl.querySelector('.cv-pk-item'); if (first) first.click(); }
     if (e.key === 'Escape') cvClosePicker();

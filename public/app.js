@@ -5,14 +5,17 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const NO_PROMPT = ['upscale', 'bgcut', 'tagger', 'describe', 'seedvr2', 'vsr', 'compare'];
+/* 功能体检结果：false = 缺模型/节点（未体检时全部放行） */
+const featOk = (f) => !state.avail || !state.avail[f.id] || state.avail[f.id].ok !== false;
 /* 生成前显存切换：若显存被大模型（Strata）占着，先让它让位给 ComfyUI */
 async function vramForGen() {
+  if (!state.vramAssist) return true;
   try {
     const c = await api('/api/vram', { method: 'POST', body: JSON.stringify({ action: 'check' }) });
     if (c.ok && c.strata && c.need_switch) {
       toast('🧠 显存被大模型占用，正在切换到 ComfyUI…', 'ok');
       const f = await api('/api/vram', { method: 'POST', body: JSON.stringify({ action: 'free' }) });
-      if (f.ok) { toast('✅ 已释放显存' + (f.free_mib ? '（现在空闲 ' + (f.free_mib / 1024).toFixed(1) + ' GB）' : '') + '，开始生成', 'ok'); vramChipRefresh(); return true; }
+      if (f.ok) { toast(f.unloaded ? '✅ 已完全卸载大模型，ComfyUI 独占显存，开始生成' : '✅ 已释放显存' + (f.free_mib ? '（现在空闲 ' + (f.free_mib / 1024).toFixed(1) + ' GB）' : '') + '，开始生成', 'ok'); vramChipRefresh(); return true; }
       toast('显存切换失败：' + (f.error || f.code || '未知') + '，仍尝试生成', 'err');
       return true;
     }
@@ -35,6 +38,22 @@ const api = async (path, opts) => {
   return j;
 };
 const fileUrl = (r, dl) => `/api/file?name=${encodeURIComponent(r.name)}&subfolder=${encodeURIComponent(r.subfolder || '')}&type=output${dl ? '&download=1' : ''}`;
+/* 下载：手机先走系统分享面板（iOS →「存储视频」进相册；Android → 存到相册/文件），桌面直接存文件 */
+async function dlResult(r) {
+  const url = fileUrl(r, true);
+  const name = (r.name || 'studio').split('/').pop();
+  try {
+    const blob = await (await fetch(url)).blob();
+    const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
+    if (matchMedia('(pointer: coarse)').matches && navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  } catch { window.open(url, '_blank'); }
+}
 const gcd = (a, b) => b ? gcd(b, a % b) : a;
 const ratioLabel = (w, h) => { const g = gcd(w, h); const rw = w / g, rh = h / g; return (rw <= 32 && rh <= 32) ? `${rw}:${rh}` : `${(w / h).toFixed(2)}:1`; };
 const fmtTime = (iso) => { const d = new Date(iso); return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -86,7 +105,7 @@ window.addEventListener('hashchange', navigate);
 function renderHome() {
   state.feature = null;
   const favs = state.favorites || [];
-  const visible = state.features.filter(f => !f.canvasOnly);
+  const visible = state.features.filter(f => !f.canvasOnly && featOk(f));
   let feats = state.catFilter === 'all' ? [...visible]
     : state.catFilter === 'fav' ? visible.filter(f => favs.includes(f.id))
     : visible.filter(f => f.cat === state.catFilter);
@@ -95,7 +114,7 @@ function renderHome() {
   $('#main').innerHTML = `
     <section class="hero">
       <h1>你的 ComfyUI，<em>一面工作台</em></h1>
-      <p>基于本机 4090 + ComfyUI 模型库搭建的创作工坊：${state.features.length} 个功能、${state.features.reduce((n, f) => n + (f.models?.length || 0), 0)} 个模型开箱即用，覆盖文生图 / 图像编辑 / 超分 / 视频 / 识别 / 3D。点卡片右上角 ⭐ 收藏常用功能，收藏的自动排前面。</p>
+      <p>基于本机 4090 + ComfyUI 模型库搭建的创作工坊：${visible.length} 个功能、${state.features.reduce((n, f) => n + (f.models?.length || 0), 0)} 个模型开箱即用，覆盖文生图 / 图像编辑 / 超分 / 视频 / 识别 / 3D。点卡片右上角 ⭐ 收藏常用功能，收藏的自动排前面。</p>
     </section>
     <div class="chips">
       <button class="chip ${state.catFilter === 'all' ? 'on' : ''}" data-cat="all">✨ 全部功能</button>
@@ -138,6 +157,7 @@ function defaultForm(f) {
     model: f.models?.[0]?.v || '', lora: d.lora || '', loraStrength: d.loraStrength ?? 0.85,
     prompt: '', negative: d.negative ?? '',
     w: r0 ? r0[1] : 1024, h: r0 ? r0[2] : 1024,
+    mp: d.mp ?? null,
     steps: d.steps ?? 20, cfg: d.cfg ?? 7, guidance: d.guidance ?? 3.5, shift: d.shift ?? 3.1,
     sampler: d.sampler || 'euler', scheduler: d.scheduler || 'simple',
     batch: 1, seed: null, seedFixed: false,
@@ -146,7 +166,7 @@ function defaultForm(f) {
     task: d.task || 'zh_vision',
     faceCount: d.faceCount ?? 300000, pbr: d.pbr !== false,
     videoFrames: d.videoFrames ?? 20, motionBucket: d.motionBucket ?? 100, threshold: d.threshold ?? 0.35,
-    seconds: d.seconds ?? 5, turbo: d.turbo !== false, duration: d.duration ?? 60, lyrics: '', sizePct: 100, refSize: 'match',
+    seconds: d.seconds ?? 5, turbo: d.turbo !== false, accel: 'turbo', duration: d.duration ?? 60, lyrics: '', sizePct: 100, refSize: 'match',
     shot: f.pControls ? f.pControls.shots[0] : '', gender: '女性', age: d.age ?? 25, expr: '-',
     light: f.pControls ? f.pControls.lights[0] : '', hair: f.pControls ? f.pControls.hairs[0] : '', hairColor: f.pControls ? f.pControls.hairColors[0] : '',
     controlType: f.controls ? f.controls[0].v : 'openpose', strength: d.strength ?? 0.8, ctrlEnd: d.ctrlEnd ?? 0.6,
@@ -284,15 +304,22 @@ function renderStudio() {
         <div class="field"><label class="switch"><input type="checkbox" id="quick" ${F.quick ? 'checked' : ''}><span class="track"></span>⚡ 4 步极速模式（Lightning）</label></div>` : ''}
 
         ${f.ratios ? `
-        <div class="field"><label>画面比例</label><div class="ratio-grid" id="ratioGrid">
-          ${f.ratios.map(([label, w, h]) => `<button class="ratio-btn ${w === F.w && h === F.h ? 'on' : ''}" data-w="${w}" data-h="${h}">${label}<small>${w}×${h}</small></button>`).join('')}
+        <div class="field"><label>画面比例${f.mp ? ' · 分辨率按官方百万像素档位' : ''}</label><div class="ratio-grid" id="ratioGrid">
+          ${f.ratios.map(([label, w, h]) => `<button class="ratio-btn ${f.mp ? (Math.abs(F.w * h - F.h * w) < F.h * h * 0.03 ? 'on' : '') : (w === F.w && h === F.h ? 'on' : '')}" data-w="${w}" data-h="${h}">${label}${f.mp ? '' : `<small>${w}×${h}</small>`}</button>`).join('')}
         </div>
+        ${f.mp ? `
+        <label style="margin-top:10px">分辨率（百万像素）<span class="val" id="mpSizeVal">${F.w}×${F.h}</span></label>
+        <div class="ratio-grid" id="mpGrid">
+          ${f.mp.map(m => `<button class="ratio-btn ${F.mp === m ? 'on' : ''}" data-mp="${m}">${m}<small>MP</small></button>`).join('')}
+        </div>` : ''}
+        ${f.mp ? '' : `
         <div class="row2" style="margin-top:10px">
           <div class="field" style="margin:0"><label>自定义宽 <span class="val">8 的倍数</span></label><input type="number" id="custW" min="256" max="4096" step="8" value="${F.w}"></div>
           <div class="field" style="margin:0"><label>自定义高 <span class="val">8 的倍数</span></label><input type="number" id="custH" min="256" max="4096" step="8" value="${F.h}"></div>
         </div>
         <div class="field" style="margin-top:10px"><label>尺寸滑杆（等比缩放） <span class="val" id="sizeVal">${F.sizePct ?? 100}%</span></label>
-          <input type="range" id="sizeScale" min="50" max="200" step="5" value="${F.sizePct ?? 100}"></div></div>` : ''}
+          <input type="range" id="sizeScale" min="50" max="200" step="5" value="${F.sizePct ?? 100}"></div>`}
+        </div>` : ''}
 
         ${f.durations ? `
         <div class="field"><label>最长时长</label><select id="duration">
@@ -302,7 +329,11 @@ function renderStudio() {
         <div class="row2">
           <div class="field"><label>视频时长</label><select id="seconds">
             ${f.seconds.map(s => `<option value="${s}" ${s === F.seconds ? 'selected' : ''}>${s} 秒</option>`).join('')}</select></div>
-          <div class="field" style="display:flex;align-items:flex-end;padding-bottom:10px"><label class="switch"><input type="checkbox" id="turbo" ${F.turbo ? 'checked' : ''}><span class="track"></span>⚡ ${f.kind === 'h3RefV' ? '4' : '8'} 步 Turbo</label></div>
+          <div class="field"><label>加速方式</label><div class="ratio-grid" id="accelGrid">
+            <button class="ratio-btn ${F.accel === 'pika' || F.accel === 'off' ? '' : 'on'}" data-a="turbo">⚡ 官方 Turbo<small>${f.kind === 'h3RefV' ? '4' : '8'} 步</small></button>
+            <button class="ratio-btn ${F.accel === 'pika' ? 'on' : ''}" data-a="pika">🟣 Pika Flex<small>INT8 注意力</small></button>
+            <button class="ratio-btn ${F.accel === 'off' ? 'on' : ''}" data-a="off">🐢 原速<small>20 步</small></button>
+          </div></div>
         </div>
         <div style="font-size:11px;color:var(--tx3);margin-top:-6px">关闭 Turbo = 20 步高质量模式</div>` : ''}
 
@@ -552,7 +583,10 @@ function wireForm(f) {
   on('lyrics', 'input', e => set('lyrics', e.target.value));
   on('duration', 'change', e => set('duration', +e.target.value));
   on('seconds', 'change', e => set('seconds', +e.target.value));
-  on('turbo', 'change', e => set('turbo', e.target.checked));
+  $$('#accelGrid .ratio-btn').forEach(b => b.onclick = () => {
+    $$('#accelGrid .ratio-btn').forEach(x => x.classList.remove('on')); b.classList.add('on');
+    F.accel = b.dataset.a; F.turbo = F.accel !== 'off';
+  });
   on('refSize', 'change', e => set('refSize', e.target.value));
   ['shot', 'gender', 'expr', 'light', 'hair', 'hairColor'].forEach(id => on(id, 'change', e => set(id, e.target.value)));
 
@@ -582,13 +616,27 @@ function wireForm(f) {
   on('seed', 'input', e => set('seed', e.target.value === '' ? null : +e.target.value));
   on('dice', 'click', () => { const v = Math.floor(Math.random() * 1e15); set('seed', v); const inp = $('#seed'); if (inp) inp.value = v; });
 
+  /* MiniMax 官方档位：w=ceil(√(MP·ar)/32)·32，h=取整到 32 */
+  const mpWH = (arW, arH, mp) => { const ar = arW / arH; const w = Math.ceil(Math.sqrt(mp * 1e6 * ar) / 32) * 32; const h = Math.max(32, Math.round(w / ar / 32) * 32); return [w, h]; };
   $$('#ratioGrid .ratio-btn').forEach(b => b.onclick = () => {
     $$('#ratioGrid .ratio-btn').forEach(x => x.classList.remove('on')); b.classList.add('on');
-    set('w', +b.dataset.w); set('h', +b.dataset.h);
+    let w = +b.dataset.w, h = +b.dataset.h;
+    if (f.mp && F.mp) { [w, h] = mpWH(w, h, F.mp); const mv = $('#mpSizeVal'); if (mv) mv.textContent = `${w}×${h}`; }
+    set('w', w); set('h', h);
     F.ratioBase = [F.w, F.h]; F.sizePct = 100;
     const ss = $('#sizeScale'); if (ss) ss.value = 100;
     const sv = $('#sizeVal'); if (sv) sv.textContent = '100%';
     const cw = $('#custW'), ch = $('#custH'); if (cw) cw.value = F.w; if (ch) ch.value = F.h;
+  });
+  $$('#mpGrid .ratio-btn').forEach(b => b.onclick = () => {
+    $$('#mpGrid .ratio-btn').forEach(x => x.classList.remove('on')); b.classList.add('on');
+    F.mp = +b.dataset.mp;
+    const rb = $('#ratioGrid .ratio-btn.on') || $('#ratioGrid .ratio-btn');
+    let w = F.w, h = F.h;
+    if (rb) { [w, h] = mpWH(+rb.dataset.w, +rb.dataset.h, F.mp); }
+    set('w', w); set('h', h);
+    F.ratioBase = [w, h];
+    const mv = $('#mpSizeVal'); if (mv) mv.textContent = `${w}×${h}`;
   });
   const syncCustom = () => {
     const cw = $('#custW'), ch = $('#custH'); if (!cw || !ch) return;
@@ -751,7 +799,7 @@ function collectParams(f) {
   if (f.lyrics) p.lyrics = F.lyrics;
   if (f.durations) p.duration = F.duration;
   if (f.seconds) p.seconds = F.seconds;
-  if (f.turbo) p.turbo = F.turbo;
+  if (f.turbo) { p.turbo = F.turbo; p.accel = F.accel || 'turbo'; }
   if (f.refModes) p.refSize = F.refSize;
   if (f.pControls) { p.shot = F.shot; p.gender = F.gender; p.age = F.age; p.expr = F.expr; p.light = F.light; p.hair = F.hair; p.hairColor = F.hairColor; }
   if (f.kind === 'tagger') p.threshold = F.threshold;
@@ -901,7 +949,7 @@ function renderResults(results) {
       ${state.form[f.id].steps ? ` · 步数 <code>${state.form[f.id].steps}</code>` : ''}
       <button class="btn ghost sm" style="margin-left:12px" id="reroll">🎲 换种子再抽</button>
     </div>`;
-  $$('#stage [data-dl]').forEach(b => b.onclick = () => window.open(fileUrl(media[+b.dataset.dl], true)));
+  $$('#stage [data-dl]').forEach(b => b.onclick = () => dlResult(media[+b.dataset.dl]));
   $$('#stage [data-zoom]').forEach(b => b.onclick = () => openLightbox({ results: media, idx: +b.dataset.zoom, feature: f, params: state.form[f.id] }));
   const cp = $('.cp'); if (cp) cp.onclick = () => { navigator.clipboard.writeText(texts.map(t => t.content).join('\n\n')); toast('已复制到剪贴板', 'ok'); };
   const rr = $('#reroll'); if (rr) rr.onclick = generate;
@@ -989,7 +1037,7 @@ function openLightbox({ results, idx, feature, params, entry }) {
       : r.kind === 'video' ? `<video src="${fileUrl(r)}" controls autoplay loop playsinline></video>`
       : r.kind === 'audio' ? `<div class="lb-audio"><span>🎵</span><audio src="${fileUrl(r)}" controls autoplay></audio></div>`
       : r.kind === 'model' ? `<div class="lb-text" style="text-align:center">🧊<br><br>3D 模型文件<br><small>请下载后用查看器打开</small></div>`
-      : `<img src="${fileUrl(r)}">${r.name ? '<button class="lb-zoom" title="查看大图：滚轮缩放看细节 · 拖动平移 · 双击复位">⛶ 大图</button><button class="lb-cmp" title="与另一张图片对比（左右滑动）">⇄ 对比</button>' : ''}`;
+      : `<img src="${fileUrl(r)}">${r.name ? '<button class="lb-zoom" title="查看大图：滚轮缩放看细节 · 拖动平移 · 双击复位">⛶ 大图</button>' : ''}`;
     const p = params || {};
     $('#lbMeta').innerHTML = `
       <h4>${esc(feature?.title || '')}</h4>
@@ -1008,7 +1056,7 @@ function openLightbox({ results, idx, feature, params, entry }) {
       <div class="kv"><b>文件</b>${esc(r.name || r.kind)}</div>
       <div class="acts">
         ${r.kind === 'text' ? `<button class="btn primary sm" id="lbCopy">📋 复制文本</button>` : ''}
-        ${r.name ? `<button class="btn ${r.kind === 'text' ? 'ghost' : 'primary'} sm" onclick="window.open('${fileUrl(r, true)}')">⬇️ 下载</button>` : ''}
+        ${r.name ? `<button class="btn ${r.kind === 'text' ? 'ghost' : 'primary'} sm" id="lbDl">⬇️ 下载</button>` : ''}
         ${results.length > 1 ? `<button class="btn ghost sm" id="lbPrev">← 上一项</button><button class="btn ghost sm" id="lbNext">下一项 →</button>` : ''}
         ${entry && feature?.id ? `<button class="btn ghost sm" id="lbBackfill">📋 回填参数到工作室</button>` : ''}
       </div>`;
@@ -1017,6 +1065,8 @@ function openLightbox({ results, idx, feature, params, entry }) {
     if (nx) nx.onclick = (e) => { e.stopPropagation(); render((i + 1) % results.length); };
     const cp = $('#lbCopy');
     if (cp) cp.onclick = () => { navigator.clipboard.writeText(r.content); toast('已复制', 'ok'); };
+    const dl = $('#lbDl');
+    if (dl) dl.onclick = () => dlResult(r);
     const bf = $('#lbBackfill');
     if (bf) bf.onclick = () => {
       const F = defaultForm(feature);
@@ -1025,41 +1075,18 @@ function openLightbox({ results, idx, feature, params, entry }) {
         steps: p.steps || F.steps, negative: p.negative ?? F.negative,
       });
       state.form[feature.id] = F;
-      lb.hidden = true;
+      closeLb();
       location.hash = '/f/' + feature.id;
       toast('参数已回填（图片需重新上传）', 'ok');
     };
     /* 「大图」：单独弹出纯图片全屏查看（滚轮缩放） */
     const zbtn = $('#lbMedia .lb-zoom');
     if (zbtn) zbtn.onclick = (e) => { e.stopPropagation(); openZoomer({ srcs: [fileUrl(r)], labels: [r.name] }); };
-    /* 「对比」：选另一张图，进入全屏 A/B 滑动对比 */
-    const cbtn = $('#lbMedia .lb-cmp');
-    if (cbtn) {
-      const media2 = $('#lbMedia');
-      cbtn.onclick = async (e) => {
-        e.stopPropagation();
-        const seen = new Set(); const cands = [];
-        const add = (rr) => { if (rr && rr.kind === 'image' && rr.name) { const k = rr.name + '|' + (rr.subfolder || ''); if (!seen.has(k)) { seen.add(k); cands.push(rr); } } };
-        results.forEach(add);
-        try { const h = await api('/api/history?limit=150'); (h.history || []).forEach(en => (en.results || []).forEach(add)); } catch { /* 历史拉不到就用当前组 */ }
-        const others = cands.filter(x => !(x.name === r.name && (x.subfolder || '') === (r.subfolder || '')));
-        if (!others.length) { toast('还没有其它图片可对比', 'err'); return; }
-        const pick = document.createElement('div'); pick.className = 'cmp-pick';
-        pick.innerHTML = `<div class="cmp-pick-h"><b>与哪张对比？（左侧为当前图 A）</b><button class="cmp-pick-x">✕</button></div><div class="cmp-grid">${others.slice(0, 60).map((x, j) => `<div class="cmp-th" data-j="${j}" title="${esc(x.name)}"><img loading="lazy" src="${fileUrl(x)}"></div>`).join('')}</div>`;
-        media2.appendChild(pick);
-        pick.querySelector('.cmp-pick-x').onclick = (ev) => { ev.stopPropagation(); pick.remove(); };
-        pick.addEventListener('click', (ev) => {
-          const th = ev.target.closest('.cmp-th'); if (!th) return;
-          pick.remove();
-          const b = others[+th.dataset.j];
-          openZoomer({ srcs: [fileUrl(r), fileUrl(b)], labels: [r.name, b.name] });
-        });
-      };
-    }
   };
   render(idx);
-  $$('[data-close]', lb).forEach(el => el.onclick = () => lb.hidden = true);
-  document.addEventListener('keydown', function k(e) { if (e.key === 'Escape') { lb.hidden = true; document.removeEventListener('keydown', k); } });
+  const closeLb = () => { $$('video,audio', lb).forEach(v => { try { v.pause(); } catch { } }); lb.hidden = true; };
+  $$('[data-close]', lb).forEach(el => el.onclick = closeLb);
+  document.addEventListener('keydown', function k(e) { if (e.key === 'Escape') { closeLb(); document.removeEventListener('keydown', k); } });
 }
 /* 全屏图片查看器：单图 = 滚轮缩放/拖动平移/双击复位；两张 = A/B 滑动对比（缩放平移同步） */
 function openZoomer({ srcs, labels }) {
@@ -1137,9 +1164,10 @@ async function freeVram() {
 /* ---------------- 显存收回（大模型让位后） ---------------- */
 async function vramChipRefresh() {
   const el = $('#vramChip'); if (!el) return;
+  if (!state.vramAssist) { el.hidden = true; return; }
   try {
     const c = await api('/api/vram', { method: 'POST', body: JSON.stringify({ action: 'check' }) });
-    el.hidden = !(c.ok && c.strata && c.need_switch);
+    el.hidden = !(c.ok && c.strata && (c.need_switch || c.loaded === false));
   } catch { el.hidden = true; }
 }
 async function vramTake() {
@@ -1152,13 +1180,70 @@ async function vramTake() {
   finally { el.disabled = false; el.textContent = '🧠 收回显存'; vramChipRefresh(); }
 }
 
+/* ---------------- 设置（ComfyUI 地址 + 功能体检） ---------------- */
+function setAuditHtml(audit) {
+  if (!audit) return '';
+  if (!audit.ok) return `<div class="set-bad">⚠ 体检未完成：${esc(audit.error || '未知错误')}</div>`;
+  const ids = Object.keys(audit.features);
+  const bad = ids.filter(id => audit.features[id].ok === false);
+  let html = `<div class="set-good">✅ 体检完成：${ids.length - bad.length} 个功能可用${bad.length ? `，<b>${bad.length}</b> 个因缺少模型/节点已隐藏` : ''}</div>`;
+  if (bad.length) html += `<div class="set-badlist">${bad.map(id => {
+    const f = state.features.find(x => x.id === id);
+    const m = audit.features[id].missing || {};
+    const parts = [...(m.nodes || []).map(n => '节点 ' + n), ...(m.models || []).map(x => '模型 ' + x)];
+    return `<div>「${esc(f ? f.title : id)}」缺：${esc(parts.join('、')) || '未知'}</div>`;
+  }).join('')}</div>`;
+  return html;
+}
+function openSettings() {
+  const m = $('#settingsModal'); m.hidden = false;
+  const inp = $('#setUrl'), out = $('#setResult'), save = $('#setSave');
+  save.disabled = true; save.textContent = '💾 保存并应用';
+  const seg = $('#setMode'), tip = $('#setModeTip');
+  const assist = $('#setAssist'), vwrap = $('#setVramWrap');
+  const stUrl = $('#setStrata'), stKey = $('#setStrataKey');
+  const setAssist = (on) => { assist.checked = on; vwrap.style.display = on ? '' : 'none'; };
+  setAssist(false);
+  assist.onchange = () => { vwrap.style.display = assist.checked ? '' : 'none'; };
+  const MODE_TIP = { elastic: '收缩专家缓存、大模型保持在线：空闲约 14GB，生成期间聊天仍可用（稍慢）', unload: '整个卸载大模型：ComfyUI 独占几乎全部 24GB；生成期间聊天离线，生成完点顶栏「收回显存」重新加载（约 1 分钟）' };
+  const setMode = (mo) => { seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === mo)); seg.dataset.mode = mo; tip.textContent = MODE_TIP[mo]; };
+  setMode('elastic');
+  api('/api/settings').then(s => { inp.value = s.comfyUrl || ''; stUrl.value = s.strataUrl || ''; stKey.value = s.strataKey || ''; setAssist(!!s.vramAssist); setMode(s.vramMode || 'elastic'); out.innerHTML = setAuditHtml(s.audit); save.disabled = false; }).catch(() => { });
+  seg.onclick = (e) => { const b = e.target.closest('button[data-m]'); if (b) setMode(b.dataset.m); };
+  $('#setTest').onclick = async () => {
+    out.innerHTML = '<span class="set-dim">测试中…</span>';
+    try {
+      const r = await api('/api/settings/test', { method: 'POST', body: JSON.stringify({ comfyUrl: inp.value }) });
+      if (r.ok) { out.innerHTML = `<span class="set-good">✓ 连接成功，ComfyUI ${esc(r.version)}。保存后将自动体检全部功能</span>`; save.disabled = false; }
+      else { out.innerHTML = `<span class="set-bad">✗ ${esc(r.error || '连接失败')}</span>`; save.disabled = true; }
+    } catch (e) { out.innerHTML = `<span class="set-bad">✗ ${esc(e.message)}</span>`; save.disabled = true; }
+  };
+  save.onclick = async () => {
+    save.disabled = true; save.textContent = '保存并体检中…';
+    try {
+      const r = await api('/api/settings', { method: 'POST', body: JSON.stringify({ comfyUrl: inp.value, vramMode: seg.dataset.mode || 'elastic', vramAssist: assist.checked, strataUrl: stUrl.value.trim(), strataKey: stKey.value.trim() }) });
+      if (r.ok) {
+        const badN = r.audit && r.audit.ok ? Object.values(r.audit.features).filter(x => x.ok === false).length : 0;
+        toast(`✅ 设置已保存${badN ? '：' + badN + ' 个功能因缺模型/节点已隐藏' : ''}`, 'ok');
+        setTimeout(() => location.reload(), 1200);
+      } else { out.innerHTML = `<span class="set-bad">✗ ${esc(r.error || '保存失败')}</span>`; save.textContent = '💾 保存并应用'; save.disabled = false; }
+    } catch (e) { out.innerHTML = `<span class="set-bad">✗ ${esc(e.message)}</span>`; save.textContent = '💾 保存并应用'; save.disabled = false; }
+  };
+  $('#setX').onclick = () => { m.hidden = true; };
+  m.onclick = (e) => { if (e.target === m) m.hidden = true; };
+  document.addEventListener('keydown', function k(e) { if (e.key === 'Escape') { m.hidden = true; document.removeEventListener('keydown', k); } });
+}
+
 /* ---------------- 启动 ---------------- */
 (async function boot() {
   try { state.formW = parseInt(localStorage.getItem('studioFormW')) || 0; } catch { }
   try { state.stageH = parseInt(localStorage.getItem('studioStageH')) || 0; } catch { }
   try { state.stageW = parseInt(localStorage.getItem('studioStageW')) || 0; } catch { }
   $('#freeBtn').addEventListener('click', freeVram);
+  $('#gearBtn').addEventListener('click', openSettings);
   $('#vramChip').addEventListener('click', vramTake);
+  try { const s = await api('/api/settings'); state.vramAssist = s.vramAssist === true; } catch { }
+  const fb0 = $('#freeBtn'); if (fb0) fb0.hidden = !state.vramAssist;
   vramChipRefresh(); setInterval(vramChipRefresh, 15000);
   try {
     const r = await api('/api/features');
@@ -1167,6 +1252,7 @@ async function vramTake() {
     $('#main').innerHTML = '<div class="empty-tip"><span class="big">😵</span>加载功能失败：' + esc(e.message) + '</div>';
     return;
   }
+  try { const a = await api('/api/audit'); if (a && a.ok) state.avail = a.features; } catch { /* 体检失败不隐藏任何功能 */ }
   try { const fv = await api('/api/favorites'); state.favorites = fv.favorites || []; } catch { state.favorites = []; }
   navigate();
   pollHealth();

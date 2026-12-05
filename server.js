@@ -9,11 +9,13 @@ const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 
-const COMFY = (process.env.COMFY_URL || 'http://comfyui:8188').replace(/\/+$/, '');
-const STRATA = (process.env.STRATA_URL || '').replace(/\/+$/, '');
-const STRATA_KEY = process.env.STRATA_KEY || '';
+let COMFY = (process.env.COMFY_URL || 'http://comfyui:8188').replace(/\/+$/, '');
+let STRATA = (process.env.STRATA_URL || '').replace(/\/+$/, '');
+let STRATA_KEY = process.env.STRATA_KEY || '';
 const PORT = Number(process.env.PORT || 3000);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+try { const sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); if (sc.comfyUrl) COMFY = String(sc.comfyUrl).replace(/\/+$/, ''); if (sc.strataUrl) STRATA = String(sc.strataUrl).replace(/\/+$/, ''); if (typeof sc.strataKey === 'string') STRATA_KEY = sc.strataKey; } catch { }
 const PUB = path.join(__dirname, 'public');
 const CLIENT_ID = crypto.randomUUID();
 const HISTORY_FILE = path.join(DATA_DIR, 'history.json');
@@ -45,6 +47,8 @@ const RATIOS_SVD = [['16:9', 1024, 576], ['9:16', 576, 1024], ['1:1', 768, 768],
 const RATIOS_H3 = [['1:1', 2048, 2048], ['4:3', 2304, 1728], ['3:4', 1728, 2304], ['16:9', 2720, 1536], ['9:16', 1536, 2720]];
 /* MiniMax H3 视频：默认 1344×768，步长 32 */
 const RATIOS_H3V = [['16:9', 1344, 768], ['9:16', 768, 1344], ['1:1', 1024, 1024], ['4:3', 1152, 864], ['3:4', 864, 1152]];
+/* MiniMax 官方分辨率档位：按百万像素（宽高自动取 32 的倍数） */
+const MP_H3V = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.98];
 const RATIOS_PORTRAIT = [['3:4', 960, 1280], ['1:1', 1024, 1024], ['4:3', 1280, 960], ['9:16', 768, 1344], ['16:9', 1344, 768]];
 const NEG_XL = 'lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, username, blurry';
 const NEG_15 = 'lowres, bad anatomy, bad hands, text, error, missing finger, extra digits, fewer digits, cropped, worst quality, low quality, low resolution, jpeg artifacts, signature, watermark, username, blurry';
@@ -419,12 +423,13 @@ const FEATURES = [
     tags: ['音画同出', '首尾帧', '8 步 Turbo'],
     models: [{ v: 'minimax_h3_fl2va_pruned_int8_convrot.safetensors', label: 'H3 FL2VA int8' }],
     ratios: RATIOS_H3V,
+    mp: MP_H3V,
     inputs: { image: 2 },
     inputLabels: ['首帧图片', '尾帧图片（可选）'],
     optionalImages: true,
     seconds: [5, 8, 10, 12, 15],
     turbo: true,
-    defaults: { seconds: 5 },
+    defaults: { seconds: 5, mp: 0.98 },
     promptPlaceholder: '描述画面运动与声音。要生成文字动画时直接写出内容与时间轴，例如：\n[0s-1s] 标题 "HELLO" 带 RGB 分离浮现\nAudio: lo-fi 鼓机与柔和贝斯',
   },
   {
@@ -434,9 +439,10 @@ const FEATURES = [
     tags: ['免图片', '音画同出', '8 步 Turbo'],
     models: [{ v: 'minimax_h3_fl2va_pruned_int8_convrot.safetensors', label: 'H3 FL2VA int8' }],
     ratios: RATIOS_H3V,
+    mp: MP_H3V,
     seconds: [5, 8, 10, 12, 15],
     turbo: true,
-    defaults: { seconds: 5 },
+    defaults: { seconds: 5, mp: 0.98 },
     promptPlaceholder: '描述画面与声音，例如：雨夜霓虹街道，一只机械猫跃上围墙回头凝视，远处电车驶过\nAudio: 雨声 + 合成器低音',
   },
   {
@@ -446,6 +452,7 @@ const FEATURES = [
     tags: ['角色一致性', '多图参考', '4 步 Turbo'],
     models: [{ v: 'minimax_h3_ref2va_pruned_int8_convrot.safetensors', label: 'H3 REF2VA int8' }],
     ratios: RATIOS_H3V,
+    mp: MP_H3V,
     inputs: { image: 9, audio: 3 },
     inputLabels: ['参考图 1（必传）', '参考图 2', '参考图 3', '参考图 4', '参考图 5', '参考图 6', '参考图 7', '参考图 8', '参考图 9'],
     audioLabels: ['参考音色 1 · 克隆声线（可选）', '参考音色 2（可选）', '参考音色 3（可选）'],
@@ -453,7 +460,7 @@ const FEATURES = [
     refModes: true,
     seconds: [5, 8, 10, 12, 15],
     turbo: true,
-    defaults: { seconds: 5 },
+    defaults: { seconds: 5, mp: 0.98 },
     promptPlaceholder: '例如：图1 的女孩穿着图2 的外套走在黄昏的天台上，风吹起头发，她回头对镜头微笑，手持跟拍\nAudio: 晚风环境音，轻吉他',
   },
   /* ---------------- 智能识别 ---------------- */
@@ -729,7 +736,8 @@ const BUILD = {
     const sec = Math.min(15, Math.max(5, Math.round(+p.seconds || 5)));
     const x = Math.max(5, Math.round(sec * 24));
     const length = x + ((5 - (x % 17)) + 17) % 17;
-    const turbo = p.turbo !== false;
+    const accel = p.accel || (p.turbo === false ? 'off' : 'turbo');
+    const turbo = accel !== 'off';
     const wf = {
       '1': { class_type: 'UNETLoader', inputs: { unet_name: p.model || 'minimax_h3_fl2va_pruned_int8_convrot.safetensors', weight_dtype: 'default' } },
       '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', type: 'minimax', device: 'default' } },
@@ -739,7 +747,7 @@ const BUILD = {
       '7': { class_type: 'MiniMaxH3ImageToVideo', inputs: { clip: ['2', 0], vae: ['3', 0], prompt: p.prompt || '', width: p.w || 1344, height: p.h || 768, length, first_frame: ['5', 0] } },
       '8': { class_type: 'BasicGuider', inputs: { model: ['1', 0], conditioning: ['7', 0] } },
       '9': { class_type: 'KSamplerSelect', inputs: { sampler_name: 'res_multistep' } },
-      '10': { class_type: 'BasicScheduler', inputs: { model: ['1', 0], scheduler: 'simple', steps: turbo ? 8 : 20, denoise: 1 } },
+      '10': { class_type: 'BasicScheduler', inputs: { model: ['1', 0], scheduler: 'simple', steps: accel === 'off' ? 20 : 8, denoise: 1 } },
       '11': { class_type: 'RandomNoise', inputs: { noise_seed: seedIn(p).seed } },
       '12': { class_type: 'SamplerCustomAdvanced', inputs: { noise: ['11', 0], guider: ['8', 0], sampler: ['9', 0], sigmas: ['10', 0], latent_image: ['7', 1] } },
       '13': { class_type: 'VAEDecode', inputs: { samples: ['12', 0], vae: ['3', 0] } },
@@ -747,10 +755,12 @@ const BUILD = {
       '15': { class_type: 'CreateVideo', inputs: { images: ['13', 0], fps: 24, audio: ['14', 0] } },
       '16': { class_type: 'SaveVideo', inputs: { video: ['15', 0], filename_prefix: `studio/${f.id}`, format: 'auto' } },
     };
-    if (turbo) {
-      wf['17'] = { class_type: 'LoraLoaderModelOnly', inputs: { model: ['1', 0], lora_name: 'minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors', strength_model: 1 } };
-      wf['8'].inputs.model = ['17', 0];
-      wf['10'].inputs.model = ['17', 0];
+    if (accel !== 'off') {
+      wf['17'] = { class_type: 'LoraLoaderModelOnly', inputs: { model: ['1', 0], lora_name: accel === 'pika' ? 'pika_h3_flex_fl2va_v1_bf16.safetensors' : 'minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors', strength_model: 1 } };
+      let mref = ['17', 0];
+      if (accel === 'pika') { wf['18'] = { class_type: 'ModelAttentionBackend', inputs: { model: ['17', 0], attention: 'comfy kitchen attention' } }; mref = ['18', 0]; }
+      wf['8'].inputs.model = mref;
+      wf['10'].inputs.model = mref;
     }
     if (up.image2) {
       wf['6'] = { class_type: 'LoadImage', inputs: { image: up.image2 } };
@@ -764,7 +774,8 @@ const BUILD = {
     const sec = Math.min(15, Math.max(5, Math.round(+p.seconds || 5)));
     const x = Math.max(5, Math.round(sec * 24));
     const length = x + ((5 - (x % 17)) + 17) % 17;
-    const turbo = p.turbo !== false;
+    const accel = p.accel || (p.turbo === false ? 'off' : 'turbo');
+    const turbo = accel !== 'off';
     const wf = {
       '1': { class_type: 'UNETLoader', inputs: { unet_name: p.model || 'minimax_h3_fl2va_pruned_int8_convrot.safetensors', weight_dtype: 'default' } },
       '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', type: 'minimax', device: 'default' } },
@@ -773,7 +784,7 @@ const BUILD = {
       '7': { class_type: 'MiniMaxH3ImageToVideo', inputs: { clip: ['2', 0], vae: ['3', 0], prompt: p.prompt || '', width: p.w || 1344, height: p.h || 768, length } },
       '8': { class_type: 'BasicGuider', inputs: { model: ['1', 0], conditioning: ['7', 0] } },
       '9': { class_type: 'KSamplerSelect', inputs: { sampler_name: 'res_multistep' } },
-      '10': { class_type: 'BasicScheduler', inputs: { model: ['1', 0], scheduler: 'simple', steps: turbo ? 8 : 20, denoise: 1 } },
+      '10': { class_type: 'BasicScheduler', inputs: { model: ['1', 0], scheduler: 'simple', steps: accel === 'off' ? 20 : 8, denoise: 1 } },
       '11': { class_type: 'RandomNoise', inputs: { noise_seed: seedIn(p).seed } },
       '12': { class_type: 'SamplerCustomAdvanced', inputs: { noise: ['11', 0], guider: ['8', 0], sampler: ['9', 0], sigmas: ['10', 0], latent_image: ['7', 1] } },
       '13': { class_type: 'VAEDecode', inputs: { samples: ['12', 0], vae: ['3', 0] } },
@@ -781,10 +792,12 @@ const BUILD = {
       '15': { class_type: 'CreateVideo', inputs: { images: ['13', 0], fps: 24, audio: ['14', 0] } },
       '16': { class_type: 'SaveVideo', inputs: { video: ['15', 0], filename_prefix: `studio/${f.id}`, format: 'auto' } },
     };
-    if (turbo) {
-      wf['17'] = { class_type: 'LoraLoaderModelOnly', inputs: { model: ['1', 0], lora_name: 'minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors', strength_model: 1 } };
-      wf['8'].inputs.model = ['17', 0];
-      wf['10'].inputs.model = ['17', 0];
+    if (accel !== 'off') {
+      wf['17'] = { class_type: 'LoraLoaderModelOnly', inputs: { model: ['1', 0], lora_name: accel === 'pika' ? 'pika_h3_flex_fl2va_v1_bf16.safetensors' : 'minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors', strength_model: 1 } };
+      let mref = ['17', 0];
+      if (accel === 'pika') { wf['18'] = { class_type: 'ModelAttentionBackend', inputs: { model: ['17', 0], attention: 'comfy kitchen attention' } }; mref = ['18', 0]; }
+      wf['8'].inputs.model = mref;
+      wf['10'].inputs.model = mref;
     }
     return wf;
   },
@@ -798,7 +811,8 @@ const BUILD = {
     const sec = Math.min(15, Math.max(5, Math.round(+p.seconds || 5)));
     const x = Math.max(5, Math.round(sec * 24));
     const length = x + ((5 - (x % 17)) + 17) % 17;
-    const turbo = p.turbo !== false;
+    const accel = p.accel || (p.turbo === false ? 'off' : 'turbo');
+    const turbo = accel !== 'off';
     const refImages = {};
     const refAudios = {};
     const wf = {
@@ -814,7 +828,7 @@ const BUILD = {
       } },
       '51': { class_type: 'BasicGuider', inputs: { model: ['1', 0], conditioning: ['50', 0] } },
       '52': { class_type: 'KSamplerSelect', inputs: { sampler_name: 'res_multistep' } },
-      '53': { class_type: 'BasicScheduler', inputs: { model: ['1', 0], scheduler: 'simple', steps: turbo ? 4 : 20, denoise: 1 } },
+      '53': { class_type: 'BasicScheduler', inputs: { model: ['1', 0], scheduler: 'simple', steps: accel === 'off' ? 20 : (accel === 'turbo' ? 4 : 8), denoise: 1 } },
       '54': { class_type: 'RandomNoise', inputs: { noise_seed: seedIn(p).seed } },
       '55': { class_type: 'SamplerCustomAdvanced', inputs: { noise: ['54', 0], guider: ['51', 0], sampler: ['52', 0], sigmas: ['53', 0], latent_image: ['50', 1] } },
       '56': { class_type: 'VAEDecode', inputs: { samples: ['55', 0], vae: ['3', 0] } },
@@ -830,10 +844,12 @@ const BUILD = {
       wf[String(40 + i)] = { class_type: 'LoadAudio', inputs: { audio: name } };
       refAudios['ref_audio_' + i] = [String(40 + i), 0];
     });
-    if (turbo) {
-      wf['60'] = { class_type: 'LoraLoaderModelOnly', inputs: { model: ['1', 0], lora_name: 'minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors', strength_model: 1 } };
-      wf['51'].inputs.model = ['60', 0];
-      wf['53'].inputs.model = ['60', 0];
+    if (accel !== 'off') {
+      wf['60'] = { class_type: 'LoraLoaderModelOnly', inputs: { model: ['1', 0], lora_name: accel === 'pika' ? 'pika_h3_flex_ref2va_v1_bf16.safetensors' : 'minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors', strength_model: 1 } };
+      let mref = ['60', 0];
+      if (accel === 'pika') { wf['61'] = { class_type: 'ModelAttentionBackend', inputs: { model: ['60', 0], attention: 'comfy kitchen attention' } }; mref = ['61', 0]; }
+      wf['51'].inputs.model = mref;
+      wf['53'].inputs.model = mref;
     }
     return wf;
   },
@@ -1122,6 +1138,67 @@ async function resolveRef(ref) {
 /* ============================================================ WebSocket 进度跟踪 */
 const prog = new Map();      // promptId -> {value,max,node,ts}
 const jobState = new Map();  // promptId -> {done, error, results}
+/* ---------------- 功能体检：对照 ComfyUI 的节点与模型枚举，判断每个功能是否可用 ---------------- */
+let auditCache = null;
+async function runAudit() {
+  try {
+    const r = await req(COMFY + '/object_info', { method: 'GET' }, 60000);
+    if (r.status !== 200 || !r.json) return { comfy: COMFY, ts: Date.now(), ok: false, error: 'object_info HTTP ' + r.status, features: {} };
+    const oi = r.json;
+    const optCache = new Map();
+    const optsOf = (t) => { // 某节点类型所有下拉枚举值（即该目录下实际存在的模型等）
+      if (optCache.has(t)) return optCache.get(t);
+      const set = new Set();
+      const inp = (oi[t] || {}).input || {};
+      for (const grp of ['required', 'optional']) for (const spec of Object.values(inp[grp] || {})) {
+        const first = Array.isArray(spec) ? spec[0] : null;
+        if (Array.isArray(first)) for (const v of first) if (typeof v === 'string') set.add(v);
+      }
+      optCache.set(t, set); return set;
+    };
+    const MODEL_RE = /\.(safetensors|ckpt|pt|pth|pt2|gguf|bin|onnx|sft|pkl|engine|torchscript)$/i;
+    const features = {};
+    for (const f of FEATURES) {
+      if (f.canvasOnly) continue;
+      const build = BUILD[f.kind];
+      if (!build) { features[f.id] = { ok: true }; continue; }
+      const combos = f.models && f.models.length ? f.models.map(m => ({ model: m.v })) : [{}];
+      let best = null;
+      for (const extra of combos) {
+        const D = f.defaults || {};
+        const p = {
+          prompt: 'a test cat', negative: 'bad', w: f.ratios ? f.ratios[0][1] : 1024, h: f.ratios ? f.ratios[0][2] : 1024,
+          steps: D.steps || 20, cfg: D.cfg || 7, sampler: D.sampler || 'euler', scheduler: D.scheduler || 'simple',
+          batch: 1, seed: 123, seedFixed: true, frames: D.frames || 49, fps: 16, scale: D.scale || 2, srcW: 800, srcH: 600,
+          guidance: D.guidance || 3.5, shift: 3.1, ...extra,
+        };
+        const up = { image: f.inputs && f.inputs.image ? 'audit_test.png' : undefined, mask: f.inputs && f.inputs.mask ? 'audit_mask.png' : undefined };
+        if (typeof (f.inputs && f.inputs.image) === 'number' && f.inputs.image >= 2) up.image2 = 'audit_test2.png';
+        if (typeof (f.inputs && f.inputs.image) === 'number' && f.inputs.image >= 3) up.image3 = 'audit_test3.png';
+        if (f.inputs && f.inputs.video) up.video = 'audit_test.mp4';
+        if (f.inputs && f.inputs.audio) { up.audio = 'audit_ref1.mp3'; up.audio2 = 'audit_ref2.wav'; up.audio3 = 'audit_ref3.mp4'; }
+        let wf;
+        try { wf = build(f, p, up); } catch { continue; }
+        const missN = new Set(); const missM = new Set();
+        for (const node of Object.values(wf)) {
+          const t = node.class_type; if (!t) continue;
+          if (!oi[t]) { missN.add(t); continue; }
+          const opts = optsOf(t);
+          if (!opts.size) continue;
+          for (const v of Object.values(node.inputs || {})) {
+            if (typeof v === 'string' && MODEL_RE.test(v) && !opts.has(v)) missM.add(v);
+          }
+        }
+        if (!missN.size && !missM.size) { best = { ok: true }; break; }
+        const cur = { ok: false, missing: { nodes: [...missN], models: [...missM] } };
+        if (!best || (best.missing.nodes.length + best.missing.models.length) > (cur.missing.nodes.length + cur.missing.models.length)) best = cur;
+      }
+      features[f.id] = best || { ok: false, missing: { nodes: [], models: [] } };
+    }
+    return { comfy: COMFY, ts: Date.now(), ok: true, features };
+  } catch (e) { return { comfy: COMFY, ts: Date.now(), ok: false, error: e.message, features: {} }; }
+}
+
 let ws = null, wsRetry = 0;
 
 function connectWS() {
@@ -1242,8 +1319,8 @@ function parseOutputs(out) {
     if (Array.isArray(o["3d"])) for (const m of o["3d"]) {
       if (m.filename) results.push({ kind: 'model', name: m.filename, subfolder: m.subfolder || '' });
     }
-    // 文本结果（ShowText|pysssss / WD14Tagger 等输出节点）
-    for (const key of ['text', 'result', 'RESULT']) {
+    // 文本结果（ShowText|pysssss / WD14Tagger 等输出节点；WD14 的键是 tags）
+    for (const key of ['text', 'result', 'RESULT', 'tags']) {
       if (Array.isArray(o[key])) {
         const txt = o[key].map(x => Array.isArray(x) ? x.join('\n') : String(x)).join('\n').trim();
         if (txt && !results.some(r => r.kind === 'text')) results.unshift({ kind: 'text', content: txt.slice(0, 4000) });
@@ -1329,26 +1406,82 @@ const server = http.createServer(async (req, res) => {
       const r = await req2(`${COMFY}/free`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ unload_models: true, free_memory: true }) }, 30000);
       return send(res, r.status === 200 ? 200 : 502, { ok: r.status === 200 });
     }
+    /* ---------------- 设置：ComfyUI 地址 + 功能体检 ---------------- */
+    if (p === '/api/settings' && req.method === 'GET') {
+      let vramMode = 'elastic', vramAssist = false; try { const sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); if (sc.vramMode === 'unload') vramMode = 'unload'; vramAssist = sc.vramAssist === true; } catch { }
+      return send(res, 200, { ok: true, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, audit: auditCache && auditCache.comfy === COMFY ? auditCache : null });
+    }
+    if (p === '/api/settings/test' && req.method === 'POST') {
+      const body = await readBody(req);
+      const u = String(body?.comfyUrl || '').trim().replace(/\/+$/, '');
+      if (!/^https?:\/\/[^/]+/.test(u)) return send(res, 400, { ok: false, error: '地址格式应为 http://IP:端口' });
+      try {
+        const r = await req2(u + '/system_stats', { method: 'GET' }, 8000);
+        if (r.status !== 200) return send(res, 200, { ok: false, error: 'HTTP ' + r.status });
+        return send(res, 200, { ok: true, version: (r.json && r.json.system ? r.json.system.comfyui_version : null) || '?' });
+      } catch (e) { return send(res, 200, { ok: false, error: e.message }); }
+    }
+    if (p === '/api/settings' && req.method === 'POST') {
+      const body = await readBody(req);
+      const u = String(body?.comfyUrl || '').trim().replace(/\/+$/, '');
+      if (!/^https?:\/\/[^/]+/.test(u)) return send(res, 400, { ok: false, error: '地址格式应为 http://IP:端口' });
+      try { const t = await req2(u + '/system_stats', { method: 'GET' }, 8000); if (t.status !== 200) return send(res, 200, { ok: false, error: '无法连接（HTTP ' + t.status + '）' }); }
+      catch (e) { return send(res, 200, { ok: false, error: '无法连接：' + e.message }); }
+      COMFY = u;
+      const vramMode = body?.vramMode === 'unload' ? 'unload' : 'elastic';
+      const vramAssist = body?.vramAssist === true;
+      if (typeof body?.strataUrl === 'string') STRATA = body.strataUrl.trim().replace(/\/+$/, '');
+      if (typeof body?.strataKey === 'string') STRATA_KEY = body.strataKey.trim();
+      try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY })); } catch { }
+      auditCache = null;
+      try { if (ws) ws.close(); } catch { } // 触发重连到新地址
+      const audit = await runAudit();
+      auditCache = audit;
+      return send(res, 200, { ok: true, comfyUrl: COMFY, audit });
+    }
+    if (p === '/api/audit' && req.method === 'GET') {
+      if (!auditCache || auditCache.comfy !== COMFY) auditCache = await runAudit();
+      return send(res, 200, { ok: true, ...auditCache });
+    }
     /* 大模型（Strata）显存切换：check 检测 / free 让位给 ComfyUI / take 收回。
        reserve_mib 语义 = 为其它程序留出的空闲显存 MiB（0 = 引擎全部收回） */
     if (p === '/api/vram' && req.method === 'POST') {
       const body = await readBody(req);
       const act = body?.action;
       if (!STRATA) return send(res, 200, { ok: true, strata: false });
+      try { if (JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')).vramAssist !== true) return send(res, 200, { ok: true, strata: false }); } catch { return send(res, 200, { ok: true, strata: false }); }
       const hdr = { 'Content-Type': 'application/json', ...(STRATA_KEY ? { Authorization: 'Bearer ' + STRATA_KEY } : {}) };
       const RESERVE = Number(process.env.STRATA_RESERVE_MIB || 18000);
+      let vramMode = 'elastic'; try { const sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); if (sc.vramMode === 'unload') vramMode = 'unload'; } catch { }
       try {
         if (act === 'check') {
+          const st = await req2(`${STRATA}/v1/status`, { method: 'GET', headers: STRATA_KEY ? { Authorization: 'Bearer ' + STRATA_KEY } : {} }, 8000);
+          if (st.status !== 200) return send(res, 200, { ok: false, strata: false, code: st.status });
+          if (st.json?.loaded === false) return send(res, 200, { ok: true, strata: true, loaded: false, free_mib: null, need_switch: false });
           const r = await req2(`${STRATA}/metrics`, { method: 'GET', headers: STRATA_KEY ? { Authorization: 'Bearer ' + STRATA_KEY } : {} }, 8000);
-          const fm = r.json?.engine?.vram?.vram_free_mib;
-          if (r.status !== 200 || fm === undefined) return send(res, 200, { ok: false, strata: false, code: r.status });
-          return send(res, 200, { ok: true, strata: true, free_mib: fm, need_switch: fm < RESERVE - 4000 });
+          const e = r.json?.engine || {};
+          const v = e.vram || {};
+          const fm = typeof v.vram_free_mib === 'number' ? v.vram_free_mib : e.vram_free_mib;
+          if (r.status !== 200 || typeof fm !== 'number') return send(res, 200, { ok: false, strata: false, code: r.status });
+          const reserve = typeof v.reserve_mib === 'number' ? v.reserve_mib : (typeof e.reserve_mib === 'number' ? e.reserve_mib : null);
+          const already = reserve !== null ? reserve >= 4000 : fm > 8000;
+          return send(res, 200, { ok: true, strata: true, loaded: true, free_mib: fm, need_switch: already ? false : fm < RESERVE - 4000 });
         }
         if (act === 'free') {
+          if (vramMode === 'unload') {
+            const r = await req2(`${STRATA}/v1/unload`, { method: 'POST', headers: hdr, body: '{}' }, 320000);
+            return send(res, 200, { ok: r.status === 200, unloaded: true, code: r.status, ...(r.json && r.json.error ? { error: r.json.error.message || '卸载失败' } : {}) });
+          }
           const r = await req2(`${STRATA}/v1/vram`, { method: 'POST', headers: hdr, body: JSON.stringify({ reserve_mib: RESERVE }) }, 130000);
           return send(res, 200, { ok: r.status === 200, code: r.status, free_mib: r.json?.vram_free_mib, ...(r.json && r.json.error ? { error: r.json.error.message || '切换失败' } : {}) });
         }
         if (act === 'take') {
+          if (vramMode === 'unload') {
+            /* 先让 ComfyUI 释放模型缓存（RAM+VRAM），否则 Strata 重载时 pin 内存不足会崩引擎 */
+            try { await req2(`${COMFY}/free`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ unload_models: true, free_memory: true }) }, 60000); } catch { }
+            const r = await req2(`${STRATA}/v1/load`, { method: 'POST', headers: hdr, body: '{}' }, 320000);
+            return send(res, 200, { ok: r.status === 200, loaded: true, code: r.status, ...(r.json && r.json.error ? { error: r.json.error.message || '加载失败' } : {}) });
+          }
           const r = await req2(`${STRATA}/v1/vram`, { method: 'POST', headers: hdr, body: JSON.stringify({ reserve_mib: 0 }) }, 130000);
           return send(res, 200, { ok: r.status === 200, code: r.status, free_mib: r.json?.vram_free_mib, ...(r.json && r.json.error ? { error: r.json.error.message || '收回失败' } : {}) });
         }
@@ -1445,7 +1578,12 @@ const server = http.createServer(async (req, res) => {
         running = run; pos = idx >= 0 ? idx + 1 : null;
       } catch { qok = false; /* comfy 暂时不可达 */ }
       const e0 = findEntry(id);
-      const age = e0 && e0.createdAt ? Date.now() - new Date(e0.createdAt).getTime() : 0;
+      let age = e0 && e0.createdAt ? Date.now() - new Date(e0.createdAt).getTime() : 0;
+      if (!e0) {
+        // 服务重启导致本地记录丢失的任务：从首次查询计时，超 15 秒仍不在队列/历史即判丢失
+        if (!st || !st.firstSeen) jobState.set(id, { firstSeen: Date.now(), ts: Date.now() });
+        else age = Date.now() - st.firstSeen;
+      }
       // WS 已报成功、正在等 /history 落库：视为收尾中（超 60s 仍无历史则按丢失处理）
       if (st && st.done && !st.error && age <= 60000) return send(res, 200, { ok: true, status: 'running', progress: 99 });
       const pr = prog.get(id);
