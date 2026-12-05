@@ -1,0 +1,714 @@
+/* ============ Comfy Studio · 无限画布 v2（卡片 + 生成条 + 参数面板） ============ */
+'use strict';
+
+const CV = { nodes: [], links: [], view: { x: 80, y: 60, z: 1 }, seq: 1, loaded: false, alive: false, saveTimer: null, fetching: false, sel: null };
+/* 顶栏实际高度 → CSS 变量，画布高度 = 100dvh - 顶栏 */
+{ const tb = document.querySelector('.topbar'); const setTb = () => tb && document.documentElement.style.setProperty('--tb-h', tb.offsetHeight + 'px'); setTb(); addEventListener('resize', setTb); }
+const cvFeat = (id) => (state.features || []).find(f => f.id === id);
+const cvNode = (id) => CV.nodes.find(n => n.id === id);
+const CV_COLORS = { image: '#7aa2ff', video: '#b78aff', audio: '#4ecdc4', text: '#ffd166' };
+const CV_W = 270;
+
+function cvSave() {
+  clearTimeout(CV.saveTimer);
+  CV.saveTimer = setTimeout(() => {
+    api('/api/canvas', { method: 'POST', body: JSON.stringify({ nodes: CV.nodes, links: CV.links, view: CV.view, seq: CV.seq }) }).catch(() => {});
+  }, 800);
+}
+async function cvFetch() {
+  if (CV.fetching) return; CV.fetching = true;
+  try {
+    const r = await api('/api/canvas');
+    const c = r.canvas;
+    if (c && Array.isArray(c.nodes)) {
+      CV.nodes = c.nodes.filter(n => cvFeat(n.feat));
+      CV.links = (c.links || []).filter(l => cvNode(l.from?.node) && cvNode(l.to?.node));
+      CV.view = c.view || CV.view; CV.seq = c.seq || 1;
+      CV.nodes.forEach(n => {
+        n.params = n.params || {}; n.uploads = n.uploads || {}; n.out = n.out || [];
+        if (n.status === 'run') { if (n.jobId) cvPoll(n); else n.status = 'idle'; }
+      });
+    }
+  } catch { /* 首次进入无存档 */ }
+  CV.fetching = false;
+  if (CV.alive) { cvRenderNodes(); cvApplyView(); }
+}
+
+/* ---------------- 端口 / 参数 ---------------- */
+function cvSlots(n) {
+  const f = cvFeat(n.feat); const s = [];
+  if (f.kind === 'compare') return [
+    { slot: 'image', type: 'image', label: '图 A（左）' },
+    { slot: 'image2', type: 'image', label: '图 B（右）' },
+  ];
+  const ic = f.inputs?.image || 0;
+  for (let i = 1; i <= ic; i++) s.push({ slot: i === 1 ? 'image' : 'image' + i, type: 'image', label: f.inputLabels?.[i - 1] || (ic === 1 ? '图像' : '图 ' + i) });
+  if (f.inputs?.video) s.push({ slot: 'video', type: 'video', label: '视频' });
+  const ac = f.inputs?.audio || 0;
+  for (let i = 1; i <= ac; i++) s.push({ slot: i === 1 ? 'audio' : 'audio' + i, type: 'audio', label: f.audioLabels?.[i - 1] || '音色 ' + i });
+  s.push({ slot: 'prompt', type: 'text', label: '提示词' });
+  return s;
+}
+const cvPrimary = (n) => ['video', 'image', 'audio', 'text'].find(k => (n.out || []).some(r => r.kind === k));
+function cvExpect(f) {
+  if (['describe', 'tagger'].includes(f.kind)) return '文本';
+  if (f.cat === 'video') return '视频';
+  if (f.cat === 'audio') return '音频';
+  if (f.cat === '3d') return '模型';
+  return '图片';
+}
+const cvLinked = (id, slot) => CV.links.find(l => l.to.node === id && l.to.slot === slot);
+const inputUrl = (name) => `/api/file?name=${encodeURIComponent(name)}&subfolder=&type=input`;
+const CV_STEP = ['sd', 'flux', 'qwen', 'qwenEdit', 'tryon', 'fluxFill', 'outpaint', 'wanT2V', 'wanI2V', 'flf2v', 'svd', 'zimage', 'controlnet', 'h3Image', 'portrait'];
+const CV_CFG = ['sd', 'flux', 'qwen', 'qwenEdit', 'tryon', 'wanT2V', 'wanI2V', 'flf2v', 'svd', 'zimage', 'h3Image', 'portrait'];
+const CV_LAB = { model: '模型', __ratio: '比例', seconds: '时长', frames: '帧数', duration: '时长', refSize: '参考图模式', shot: '构图', steps: '步数', cfg: 'CFG', task: '识别模式', threshold: '阈值', scale: '放大倍数', controlType: '控制类型', lyrics: '歌词' };
+function cvFields(f) {
+  const F = [];
+  if (f.lyrics) F.push({ k: 'lyrics', t: 'ta', ph: '歌词（留空自动生成）' });
+  if (f.models && f.models.length > 1) F.push({ k: 'model', t: 'sel', opts: f.models.map(m => [m.v, m.label]) });
+  if (f.ratios) F.push({ k: '__ratio', t: 'sel', opts: f.ratios.map(r => [r[1] + 'x' + r[2], r[0]]) });
+  if (f.controls) F.push({ k: 'controlType', t: 'sel', opts: f.controls.map(c => [c.v, c.label]) });
+  if (f.scales) F.push({ k: 'scale', t: 'sel', opts: f.scales.map(s => [s, s + '×']) });
+  if (f.seconds) F.push({ k: 'seconds', t: 'sel', opts: f.seconds.map(s => [s, s + '秒']) });
+  if (f.frames) F.push({ k: 'frames', t: 'sel', opts: f.frames.map(s => [s, s + '帧']) });
+  if (f.durations) F.push({ k: 'duration', t: 'sel', opts: f.durations.map(s => [s, s + '秒']) });
+  if (f.refModes) F.push({ k: 'refSize', t: 'sel', opts: [['match', 'match 快'], ['max', 'max 最像']] });
+  if (f.pControls) F.push({ k: 'shot', t: 'sel', opts: f.pControls.shots.map(s => [s, s]) });
+  if (CV_STEP.includes(f.kind)) F.push({ k: 'steps', t: 'num' });
+  if (CV_CFG.includes(f.kind)) F.push({ k: 'cfg', t: 'num' });
+  if (f.kind === 'describe') F.push({ k: 'task', t: 'sel', opts: [['zh_vision', '中文详述'], ['more_detailed_caption', '超详英文'], ['detailed_caption', '详细英文'], ['caption', '一句话英文']] });
+  if (f.kind === 'tagger') F.push({ k: 'threshold', t: 'num' });
+  if (f.turbo) F.push({ k: 'turbo', t: 'chk', lab: '⚡ Turbo 加速' });
+  return F;
+}
+function cvParam(n, k) { const f = cvFeat(n.feat); return n.params[k] !== undefined ? n.params[k] : defaultForm(f)[k]; }
+function cvSummary(n) {
+  const f = cvFeat(n.feat); const bits = [];
+  if (f.ratios) bits.push(cvParam(n, 'w') + '×' + cvParam(n, 'h'));
+  if (f.seconds) bits.push(cvParam(n, 'seconds') + '秒');
+  if (f.frames) bits.push(cvParam(n, 'frames') + '帧');
+  if (f.durations) bits.push(cvParam(n, 'duration') + '秒');
+  if (f.scales) bits.push(cvParam(n, 'scale') + '×');
+  if (CV_STEP.includes(f.kind)) bits.push(cvParam(n, 'steps') + '步');
+  if (f.turbo) bits.push(cvParam(n, 'turbo') ? 'Turbo' : '高质量');
+  return bits.join(' · ') || '参数设置';
+}
+
+/* ---------------- 渲染 ---------------- */
+function renderCanvas() {
+  state.feature = null;
+  CV.alive = true;
+  $('#main').innerHTML = `
+  <div class="cv-wrap">
+    <div class="cv-toolbar">
+      <b class="cv-tb-title">🌌 无限画布</b>
+      <button class="btn primary sm" id="cvAdd">＋ 添加节点</button>
+      <button class="btn ghost sm" id="cvRunAll">▶ 全部运行</button>
+      <button class="btn ghost sm" id="cvFit" title="适应内容">⛶</button>
+      <button class="btn ghost sm" id="cvZoomOut">－</button>
+      <button class="btn ghost sm" id="cvZoomIn">＋</button>
+      <button class="btn ghost sm" id="cvClear">🗑 清空</button>
+      <span class="cv-hint">双击空白加节点 · 拖右侧 ● 引用生成 · 点结果放大 · 滚轮缩放</span>
+    </div>
+    <div class="cv-viewport" id="cvViewport">
+      <div class="cv-world" id="cvWorld"><svg class="cv-edges" id="cvEdges"></svg></div>
+    </div>
+    <div class="cv-dock" id="cvDock" hidden></div>
+    <div class="cv-settings" id="cvSettings" hidden></div>
+  </div>`;
+  cvBind();
+  if (!CV.loaded) { CV.loaded = true; cvFetch(); }
+  else { cvRenderNodes(); cvRenderDock(); cvApplyView(); cvSettings(CV.sel ? cvNode(CV.sel) : null); }
+}
+const cvWorld = () => $('#cvWorld');
+function cvApplyView() {
+  const w = cvWorld(); if (!w) return;
+  w.style.transform = `translate(${CV.view.x}px, ${CV.view.y}px) scale(${CV.view.z})`;
+  const vp = $('#cvViewport');
+  if (vp) { vp.style.backgroundPosition = `${CV.view.x}px ${CV.view.y}px`; vp.style.backgroundSize = `${26 * CV.view.z}px ${26 * CV.view.z}px`; }
+}
+/* 对比节点：取 A/B 两张图的 url（上游连线或本节点上传） */
+function cvCmpUrls(n) {
+  const get = (slot) => {
+    const l = cvLinked(n.id, slot);
+    if (l) { const src = cvNode(l.from.node); const r = (src?.out || []).find(x => x.kind === 'image'); if (r) return fileUrl(r); }
+    const u = n.uploads[slot]; if (u?.name) return inputUrl(u.name);
+    return '';
+  };
+  return [get('image'), get('image2')];
+}
+function cvPreviewHtml(n) {
+  const f = cvFeat(n.feat);
+  if (f.kind === 'compare') {
+    const [a, b] = cvCmpUrls(n);
+    if (a && b) return `<div class="cv-cmpw"><img src="${b}" draggable="false"><div class="t"><img src="${a}" draggable="false"></div><div class="ln"></div></div>`;
+    return `<div class="cv-empty"><span>⇄</span><i>连入或上传两张图</i></div>`;
+  }
+  const prim = cvPrimary(n);
+  const r = prim ? (n.out || []).find(x => x.kind === prim) : null;
+  if (!r) {
+    return `<div class="cv-empty"><span>${f.icon || '🖼️'}</span><i>空${cvExpect(f)}节点</i></div>`;
+  }
+  if (r.kind === 'image') return `<img class="cv-prev" src="${fileUrl(r)}" alt="" onload="cvFitCard(this)">`;
+  if (r.kind === 'video') return `<video class="cv-prev" src="${fileUrl(r)}" muted preload="metadata" onloadedmetadata="cvFitCard(this)"></video>`;
+  if (r.kind === 'audio') return `<div class="cv-audio"><span>🎵</span><audio controls preload="metadata" src="${fileUrl(r)}"></audio></div>`;
+  return `<div class="cv-textout">${esc((r.content || '').slice(0, 500))}</div>`;
+}
+function cvFitCard(el) {
+  const card = el.closest('.cv-card'); if (!card) return;
+  const nw = el.naturalWidth || el.videoWidth, nh = el.naturalHeight || el.videoHeight;
+  if (!nw || !nh) return;
+  const sc = Math.min(CV_W / nw, 470 / nh, 1.6);
+  const fw = Math.round(nw * sc);
+  card.style.width = fw + 'px';
+  card.style.height = Math.round(nh * sc) + 'px';
+  card.style.margin = fw < CV_W ? '0 auto' : '';
+  cvRenderEdges();
+}
+function cvComposerHtml(n) {
+  const f = cvFeat(n.feat);
+  if (f.inputs?.mask) return `<div class="cv-masknote">🎭 该功能需要涂抹蒙版，请在「功能广场」卡片模式使用</div>`;
+  const slots = cvSlots(n).filter(s => s.type !== 'text');
+  const pl = cvLinked(n.id, 'prompt');
+  const srcName = (l) => esc(cvFeat(cvNode(l.from.node)?.feat)?.title || '上游');
+  const slotHtml = slots.map((s, i) => {
+    const l = cvLinked(n.id, s.slot);
+    if (l) return `<div class="cv-slot link" data-slot="${s.slot}" data-type="${s.type}" style="border-color:${CV_COLORS[s.type]}" title="${esc(s.label)} ← ${srcName(l)}">${cvSlotThumb(n, s, l)}<b class="cv-slot-n">${i + 1}</b></div>`;
+    if (n.uploads[s.slot]?.name) return `<div class="cv-slot" data-slot="${s.slot}" data-type="${s.type}" title="${esc(s.label)}">${s.type === 'image' ? `<img src="${inputUrl(n.uploads[s.slot].name)}">` : s.type === 'audio' ? '🎵' : '🎬'}<button class="cv-slot-x" data-xslot="${s.slot}">✕</button></div>`;
+    return `<div class="cv-slot add" data-slot="${s.slot}" data-type="${s.type}" title="点击上传${esc(s.label)}，或从上游 ● 拖线接入"><span>＋</span></div>`;
+  }).join('');
+  const promptChip = NO_PROMPT.includes(f.kind) ? ''
+    : pl
+    ? `<div class="cv-slot text link" data-slot="prompt" style="border-color:${CV_COLORS.text}" title="提示词来自上游">📝 ${srcName(pl)}</div>`
+    : `<div class="cv-slot text" title="可从文本节点的 ● 拖线接入">📝 提示词</div>`;
+  const ph = f.lyrics ? '描述音乐风格…' : NO_PROMPT.includes(f.kind) ? '（该功能无需提示词）' : '描述要生成的内容…';
+  const promptTa = NO_PROMPT.includes(f.kind) ? '' : `<textarea class="cv-cp-ta" data-k="prompt" rows="3" placeholder="${esc(ph)}" ${pl ? 'disabled title="已由上游文本连线提供"' : ''}>${esc(pl ? '🔗 使用上游文本输出' : (cvParam(n, 'prompt') || ''))}</textarea>`;
+  return `
+  <div class="cv-composer">
+    ${slots.length || pl ? `<div class="cv-cp-lab">参考内容</div><div class="cv-cp-slots">${slotHtml}${promptChip}</div>` : ''}
+    ${promptTa}
+    <div class="cv-cp-bar">
+      ${f.models && f.models.length > 1 ? `<select class="cv-cp-model" data-k="model">${f.models.map(m => `<option value="${esc(m.v)}" ${m.v === cvParam(n, 'model') ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select>` : ''}
+      ${f.kind === 'compare' ? `<span class="cv-cmp-hint">⇄ 连两张图即可对比 · ⛶ 全屏放大</span>` : `
+      <button class="cv-cp-cfg">⚙️ ${esc(cvSummary(n))}</button>
+      ${n.status === 'run' ? `<button class="cv-cp-stop" title="停止">⏹</button>` : `<button class="cv-cp-run" title="运行">↑</button>`}`}
+    </div>
+  </div>`;
+}
+function cvSlotThumb(n, s, l) {
+  const src = cvNode(l.from.node);
+  const r = (src?.out || []).find(x => x.kind === s.type);
+  if (!r) return s.type === 'image' ? '🖼️' : '·';
+  if (r.kind === 'image') return `<img src="${fileUrl(r)}">`;
+  if (r.kind === 'video') return `<video src="${fileUrl(r)}" muted preload="metadata"></video>`;
+  if (r.kind === 'audio') return '🎵';
+  return '📝';
+}
+function cvNodeHtml(n) {
+  const f = cvFeat(n.feat);
+  const sel = CV.sel === n.id;
+  const prim = cvPrimary(n);
+  const r = prim ? (n.out || []).find(x => x.kind === prim) : null;
+  const w = +cvParam(n, 'w') || 1024, h = +cvParam(n, 'h') || 1024;
+  const sc = Math.min(CV_W / w, 470 / h, 1.6);
+  const cardW = Math.round(w * sc), cardH = Math.round(h * sc);
+  const st = n.status === 'run' ? '<span class="cv-ts run">运行中…</span>' : n.status === 'err' ? `<span class="cv-ts err" title="${esc(n.err || '')}">失败</span>` : n.status === 'done' ? '<span class="cv-ts ok">✓</span>' : '';
+  return `
+  ${sel ? `<div class="cv-tools">${r ? `<button data-t="dl" title="下载">⬇</button>` : ''}<button data-t="del" title="删除">🗑</button></div>` : ''}
+  <div class="cv-title"><b>${esc(f.title)}</b>${st}</div>
+  <div class="cv-card${sel ? ' sel' : ''}" style="height:${cardH}px;width:${cardW}px${cardW < 270 ? ';margin:0 auto' : ''}">
+    ${cvPreviewHtml(n)}
+    ${(f.kind === 'compare' ? cvCmpUrls(n).every(Boolean) : r && (prim === 'image' || prim === 'video') && n.status !== 'run') ? `<button class="cv-zoom" title="放大查看"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8M10.5 7.8v5.4M7.8 10.5h5.4"/></svg></button>` : ''}
+    ${n.status === 'run' ? `<div class="cv-runov"><div class="cv-spin"></div><i>${n.prog ? n.prog + '%' : '生成中…'}</i></div>` : ''}
+    <i class="cv-dot in" data-dir="in" title="输入"></i>
+    ${prim ? `<i class="cv-dot out" data-dir="out" data-kind="${prim}" style="border-color:${CV_COLORS[prim]}" title="拖我 → 引用生成"></i>` : ''}
+  </div>`;
+}
+function cvRenderNodes() {
+  const w = cvWorld(); if (!w) return;
+  w.querySelectorAll('.cv-node').forEach(e => e.remove());
+  for (const n of CV.nodes) {
+    const el = document.createElement('div');
+    el.className = 'cv-node';
+    el.dataset.id = n.id;
+    el.style.left = n.x + 'px'; el.style.top = n.y + 'px';
+    el.innerHTML = cvNodeHtml(n);
+    w.appendChild(el);
+    cvBindNode(el, n);
+  }
+  cvRenderEdges();
+}
+function cvRenderOne(n) {
+  const old = cvWorld()?.querySelector(`.cv-node[data-id="${n.id}"]`);
+  if (!old) return;
+  const el = document.createElement('div');
+  el.className = 'cv-node'; el.dataset.id = n.id;
+  el.style.left = n.x + 'px'; el.style.top = n.y + 'px';
+  el.innerHTML = cvNodeHtml(n);
+  old.replaceWith(el);
+  cvBindNode(el, n);
+  cvRenderEdges();
+  if (CV.sel === n.id) { cvRenderDock(); cvSettings(n); }
+}
+function cvUpdateStatus(n) {
+  const el = cvWorld()?.querySelector(`.cv-node[data-id="${n.id}"]`);
+  if (!el) return;
+  const t = el.querySelector('.cv-ts'); if (t) { t.className = 'cv-ts run'; t.textContent = '运行中…'; }
+  const ov = el.querySelector('.cv-runov i'); if (ov) ov.textContent = n.prog ? n.prog + '%' : '生成中…';
+  if (CV.sel === n.id) { const cs = $('#cvDock .cv-cp-st'); if (cs) cs.textContent = n.prog ? `⏳ ${n.prog}%` : '⏳ 运行中…'; }
+}
+function cvSelect(id) {
+  if (CV.sel === id) return;
+  CV.sel = id;
+  cvRenderNodes();
+  cvRenderDock();
+  cvSettings(id ? cvNode(id) : null);
+}
+
+/* ---------------- 连线 ---------------- */
+function cvPortXY(el) {
+  const wr = cvWorld().getBoundingClientRect(); const r = el.getBoundingClientRect();
+  return [(r.left + r.width / 2 - wr.left) / CV.view.z, (r.top + r.height / 2 - wr.top) / CV.view.z];
+}
+function cvEdgePath(x1, y1, x2, y2) {
+  const dx = Math.max(40, Math.min(160, Math.abs(x2 - x1) * 0.5));
+  return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+}
+function cvRenderEdges() {
+  const svg = $('#cvEdges'); if (!svg) return;
+  const w = cvWorld();
+  let html = '';
+  for (const l of CV.links) {
+    const a = w.querySelector(`.cv-node[data-id="${l.from.node}"] .cv-dot[data-dir="out"]`);
+    const b = w.querySelector(`.cv-node[data-id="${l.to.node}"] .cv-dot[data-dir="in"]`);
+    if (!a || !b) continue;
+    const [x1, y1] = cvPortXY(a); const [x2, y2] = cvPortXY(b);
+    html += `<path data-lid="${l.id}" d="${cvEdgePath(x1, y1, x2, y2)}" stroke="${CV_COLORS[l.from.kind] || '#8fa'}" stroke-width="2.5" fill="none"/>`;
+  }
+  svg.innerHTML = html + (svg._tmp || '');
+}
+function cvAddLink(from, to, silent) {
+  if (from.node === to.node) return false;
+  CV.links = CV.links.filter(l => !(l.to.node === to.node && l.to.slot === to.slot));
+  CV.links.push({ id: 'l' + (CV.seq++), from, to });
+  cvSave();
+  if (!silent) { cvRenderNodes(); cvRenderDock(); cvSettings(CV.sel ? cvNode(CV.sel) : null); }
+  return true;
+}
+function cvFirstFreeSlot(targetN, type) { return cvSlots(targetN).find(s => s.type === type && !cvLinked(targetN.id, s.slot)); }
+
+/* ---------------- 运行 ---------------- */
+async function cvRun(n) {
+  if (cvFeat(n.feat)?.kind === 'compare') { toast('对比节点不用运行：连入两张图即可', 'ok'); return; }
+  const f = cvFeat(n.feat); if (!f) return;
+  if (f.inputs?.mask) { toast('该功能需要蒙版，请用卡片模式', 'err'); return; }
+  const p = { ...defaultForm(f), ...n.params };
+  const pl = cvLinked(n.id, 'prompt');
+  if (pl) {
+    const t = (cvNode(pl.from.node)?.out || []).find(r => r.kind === 'text');
+    if (!t) { toast('📝 上游文本节点还没有输出，先运行它', 'err'); return; }
+    p.prompt = t.content || '';
+  }
+  const refs = {};
+  for (const s of cvSlots(n)) {
+    if (s.type === 'text') continue;
+    const l = cvLinked(n.id, s.slot);
+    if (l) {
+      const r = (cvNode(l.from.node)?.out || []).find(x => x.kind === s.type);
+      if (r) refs[s.slot] = { name: r.name, subfolder: r.subfolder, type: 'output' };
+    } else if (n.uploads[s.slot]?.name) refs[s.slot] = { name: n.uploads[s.slot].name, type: 'input' };
+  }
+  n.tok = (n.tok || 0) + 1;
+  n.status = 'run'; n.err = ''; n.prog = 0;
+  cvRenderOne(n); cvSave();
+  try {
+    await vramForGen();
+    const r = await api('/api/generate', { method: 'POST', body: JSON.stringify({ feature: n.feat, params: p, refs }) });
+    if (!r.id) throw new Error('提交成功但未返回任务 id');
+    n.jobId = r.id; cvSave();
+    await cvPoll(n);
+  } catch (e) { n.status = 'err'; n.err = e.message; }
+  cvRenderOne(n); cvSave();
+}
+async function cvPoll(n) {
+  const tok = n.tok;
+  while (CV.alive && n.tok === tok && n.jobId) {
+    await new Promise(res => setTimeout(res, 1500));
+    if (n.tok !== tok || !CV.alive) return;
+    try {
+      const s = await api('/api/status/' + n.jobId);
+      if (s.status === 'done') { n.out = s.results || []; n.status = 'done'; n.jobId = null; break; }
+      if (s.status === 'error') { n.status = 'err'; n.err = s.error || '执行失败'; n.jobId = null; break; }
+      n.prog = s.progress || 0; cvUpdateStatus(n);
+    } catch { n.status = 'idle'; n.jobId = null; break; }
+  }
+  if (CV.alive) {
+    cvRenderOne(n); cvSave();
+    CV.nodes.forEach(x => { if (cvFeat(x.feat)?.kind === 'compare' && CV.links.some(l => l.from.node === n.id && l.to.node === x.id)) cvRenderOne(x); });
+  }
+}
+function cvOrder() {
+  const deps = new Map(CV.nodes.map(n => [n.id, new Set()]));
+  for (const l of CV.links) if (l.from.node !== l.to.node) deps.get(l.to.node)?.add(l.from.node);
+  const order = [], seen = new Set(), temp = new Set();
+  const visit = (id) => {
+    if (seen.has(id)) return true;
+    if (temp.has(id)) return false;
+    temp.add(id);
+    for (const d of deps.get(id) || []) if (!visit(d)) return false;
+    temp.delete(id); seen.add(id); order.push(cvNode(id)); return true;
+  };
+  for (const n of CV.nodes) if (!visit(n.id)) return null;
+  return order;
+}
+async function cvRunAll() {
+  const order = cvOrder();
+  if (!order) { toast('画布存在循环连线，无法自动排序', 'err'); return; }
+  if (!order.length) { toast('画布还没有节点', 'err'); return; }
+  for (const n of order) {
+    if (!CV.alive) return;
+    if (cvFeat(n.feat)?.inputs?.mask) continue;
+    await cvRun(n);
+    if (n.status === 'err') { toast('「' + cvFeat(n.feat).title + '」失败，流水线已停止', 'err'); return; }
+  }
+  toast('全部节点执行完毕 🎉', 'ok');
+}
+
+/* ---------------- 上传 ---------------- */
+async function cvUpload(n, slot, file) {
+  const type = cvSlots(n).find(s => s.slot === slot)?.type;
+  try {
+    let name;
+    if (type === 'image') {
+      const s = await shrinkToDataUrl(file);
+      name = (await api('/api/upload', { method: 'POST', body: JSON.stringify({ name: s.name || 'cv.png', b64: dataUrlB64(s.dataUrl) }) })).name;
+    } else {
+      if (file.size > 40 * 1024 * 1024) throw new Error('文件超过 40MB');
+      const du = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(file); });
+      const ext = (file.name.match(/\.\w+$/) || [type === 'video' ? '.mp4' : '.mp3'])[0].toLowerCase();
+      name = (await api('/api/upload', { method: 'POST', body: JSON.stringify({ name: 'cv' + ext, b64: dataUrlB64(du) }) })).name;
+    }
+    n.uploads[slot] = { name };
+    cvSave(); cvRenderOne(n);
+  } catch (e) { toast('上传失败：' + e.message, 'err'); }
+}
+function cvPickFile(accept, cb) {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = accept;
+  inp.onchange = () => inp.files[0] && cb(inp.files[0]);
+  inp.click();
+}
+
+/* ---------------- 节点事件 ---------------- */
+function cvBindNode(el, n) {
+  const card = el.querySelector('.cv-card');
+  card.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.cv-dot, .cv-zoom, audio')) return;
+    e.preventDefault();
+    const sx = e.clientX, sy = e.clientY, ox = n.x, oy = n.y;
+    let moved = false;
+    card.setPointerCapture(e.pointerId);
+    const mv = (ev) => {
+      const dx = ev.clientX - sx, dy = ev.clientY - sy;
+      if (!moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+      moved = true;
+      n.x = ox + dx / CV.view.z; n.y = oy + dy / CV.view.z;
+      el.style.left = n.x + 'px'; el.style.top = n.y + 'px';
+      cvRenderEdges();
+    };
+    card.addEventListener('pointermove', mv);
+    card.addEventListener('pointerup', () => {
+      card.removeEventListener('pointermove', mv);
+      if (moved) { cvSave(); return; }
+      cvSelect(n.id);
+    }, { once: true });
+  });
+  /* 图片右上角放大按钮 */
+  el.querySelector('.cv-zoom')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (cvFeat(n.feat)?.kind === 'compare') { const [a, b] = cvCmpUrls(n); if (a && b) openZoomer({ srcs: [a, b], labels: ['A', 'B'] }); return; }
+    if (n.out?.length) openLightbox({ results: n.out, idx: 0, feature: cvFeat(n.feat), params: null, entry: null });
+  });
+  /* 对比节点：小分割线拖动 */
+  const cw = el.querySelector('.cv-cmpw');
+  if (cw) {
+    const top = cw.querySelector('.t'); const ln = cw.querySelector('.ln');
+    const setp = (ev) => { const rc = cw.getBoundingClientRect(); const p = Math.max(0, Math.min(100, (ev.clientX - rc.left) / rc.width * 100)); top.style.clipPath = `inset(0 ${100 - p}% 0 0)`; ln.style.left = p + '%'; };
+    cw.addEventListener('pointerdown', (ev) => {
+      ev.stopPropagation();
+      setp(ev);
+      const mv = (e2) => setp(e2);
+      const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
+      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+    });
+  }
+  /* 输出点拖出 → 拖到目标/引用菜单 */
+  el.querySelector('.cv-dot[data-dir="out"]')?.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const dot = e.target;
+    const kind = dot.dataset.kind;
+    const vp = $('#cvViewport'); vp.classList.add('linking');
+    const svg = $('#cvEdges');
+    const upd = (ev) => {
+      const [x1, y1] = cvPortXY(dot);
+      const wr = cvWorld().getBoundingClientRect();
+      svg._tmp = `<path d="${cvEdgePath(x1, y1, (ev.clientX - wr.left) / CV.view.z, (ev.clientY - wr.top) / CV.view.z)}" stroke="${CV_COLORS[kind]}" stroke-width="2" stroke-dasharray="6 4" fill="none" opacity=".85"/>`;
+      cvRenderEdges();
+    };
+    const up = (ev) => {
+      window.removeEventListener('pointermove', upd); window.removeEventListener('pointerup', up);
+      vp.classList.remove('linking'); svg._tmp = ''; cvRenderEdges();
+      const t = document.elementFromPoint(ev.clientX, ev.clientY);
+      const slotEl = t?.closest?.('.cv-slot[data-type]');
+      const nodeEl = t?.closest?.('.cv-node');
+      if (slotEl && slotEl.dataset.type === kind && nodeEl && nodeEl.dataset.id !== n.id) {
+        cvAddLink({ node: n.id, kind }, { node: nodeEl.dataset.id, slot: slotEl.dataset.slot });
+        return;
+      }
+      if (nodeEl && nodeEl.dataset.id !== n.id) {
+        const target = cvNode(nodeEl.dataset.id);
+        const s = cvFirstFreeSlot(target, kind);
+        if (s) { cvAddLink({ node: n.id, kind }, { node: target.id, slot: s.slot }); return; }
+      }
+      const wr = cvWorld().getBoundingClientRect();
+      cvRefMenu(kind, n.id, (ev.clientX - wr.left) / CV.view.z + 30, (ev.clientY - wr.top) / CV.view.z - 20, ev.clientX, ev.clientY);
+    };
+    window.addEventListener('pointermove', upd); window.addEventListener('pointerup', up);
+  });
+  /* 输入点点击 = 上传到第一个空图槽 */
+  el.querySelector('.cv-dot[data-dir="in"]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const s = cvSlots(n).find(x => x.type === 'image' && !cvLinked(n.id, x.slot) && !n.uploads[x.slot]?.name);
+    if (!s) { cvSelect(n.id); return; }
+    cvPickFile('image/*', (f) => cvUpload(n, s.slot, f));
+  });
+  /* 顶部工具条 */
+  $$('.cv-tools button', el).forEach(b => b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (b.dataset.t === 'del') cvDeleteNode(n);
+    if (b.dataset.t === 'dl') { const prim = cvPrimary(n); const r = prim && n.out.find(x => x.kind === prim); if (r) window.open(fileUrl(r, true), '_blank'); }
+  }));
+}
+function cvDeleteNode(n) {
+  CV.nodes = CV.nodes.filter(x => x.id !== n.id);
+  CV.links = CV.links.filter(l => l.from.node !== n.id && l.to.node !== n.id);
+  if (CV.sel === n.id) CV.sel = null;
+  cvSave(); cvRenderNodes(); cvRenderDock(); cvSettings(null);
+}
+
+/* ---------------- 底部生成停靠栏 ---------------- */
+function cvRenderDock() {
+  const el = $('#cvDock'); if (!el) return;
+  const n = CV.sel ? cvNode(CV.sel) : null;
+  if (!n) { el.hidden = true; el.innerHTML = ''; return; }
+  const f = cvFeat(n.feat);
+  el.hidden = false;
+  el.innerHTML = `<div class="cv-dock-head"><b>${f.icon || '🧩'} ${esc(f.title)}</b><button id="cvDockX" title="收起">✕</button></div>${cvComposerHtml(n)}`;
+  $('#cvDockX').onclick = () => cvSelect(null);
+  el.querySelector('.cv-cp-run')?.addEventListener('click', () => cvRun(n));
+  el.querySelector('.cv-cp-stop')?.addEventListener('click', () => cvStop(n));
+  el.querySelector('.cv-cp-cfg')?.addEventListener('click', () => cvSettings(cvSettingsToggle(n)));
+  el.querySelector('.cv-cp-ta')?.addEventListener('change', (e) => { n.params.prompt = e.target.value; cvSave(); });
+  el.querySelector('select[data-k="model"]')?.addEventListener('change', (e) => { n.params.model = e.target.value; cvSave(); cvRenderOne(n); });
+  $$('.cv-slot.add', el).forEach(sl => sl.addEventListener('click', () => {
+    const type = sl.dataset.type;
+    cvPickFile(type === 'video' ? 'video/*' : type === 'audio' ? 'audio/*,video/*' : 'image/*', (f2) => cvUpload(n, sl.dataset.slot, f2));
+  }));
+  $$('.cv-slot-x', el).forEach(x => x.addEventListener('click', (e) => {
+    e.stopPropagation();
+    delete n.uploads[x.dataset.xslot];
+    cvSave(); cvRenderOne(n);
+  }));
+  $$('.cv-slot.link', el).forEach(sl => sl.addEventListener('click', () => {
+    CV.links = CV.links.filter(l => !(l.to.node === n.id && l.to.slot === sl.dataset.slot));
+    cvSave(); cvRenderNodes(); cvRenderDock();
+  }));
+}
+async function cvStop(n) {
+  if (!n.jobId) return;
+  try { const r = await api('/api/cancel/' + n.jobId, { method: 'POST' }); toast(r.alreadyDone ? '任务其实已完成，正在收取结果' : '已发送停止指令', 'ok'); }
+  catch (e) { toast('停止失败：' + e.message, 'err'); }
+}
+
+/* ---------------- 右侧参数面板 ---------------- */
+let cvSettingsFor = null;
+function cvSettingsToggle(n) { const open = cvSettingsFor === n?.id; cvSettingsFor = null; return open ? null : n; }
+function cvSettings(n) {
+  const el = $('#cvSettings'); if (!el) return;
+  cvSettingsFor = n && !cvFeat(n.feat)?.inputs?.mask ? n.id : null;
+  if (!n || cvFeat(n.feat)?.inputs?.mask) { el.hidden = true; el.innerHTML = ''; return; }
+  const f = cvFeat(n.feat);
+  const groups = cvFields(f).map(fd => {
+    const v = cvParam(n, fd.k);
+    if (fd.t === 'sel') {
+      return `<div class="cv-fg"><label>${esc(CV_LAB[fd.k] || fd.k)}</label><div class="cv-chips">${fd.opts.map(o => `<button class="cv-chip ${String(o[0]) === String(v) ? 'on' : ''}" data-k="${fd.k}" data-v="${esc(String(o[0]))}">${esc(o[1])}</button>`).join('')}</div></div>`;
+    }
+    if (fd.t === 'num') return `<div class="cv-fg"><label>${esc(CV_LAB[fd.k] || fd.k)}</label><input type="number" class="cv-fi" data-k="${fd.k}" value="${esc(String(v ?? ''))}" ${fd.k === 'threshold' ? 'step="0.05"' : ''}></div>`;
+    if (fd.t === 'chk') return `<div class="cv-fg row"><label>${esc(fd.lab)}</label><button class="cv-switch ${v ? 'on' : ''}" data-k="${fd.k}"><i></i></button></div>`;
+    if (fd.t === 'ta') return `<div class="cv-fg"><label>${esc(CV_LAB[fd.k] || fd.k)}</label><textarea class="cv-fi" rows="4" data-k="${fd.k}" placeholder="${esc(fd.ph || '')}">${esc(v || '')}</textarea></div>`;
+    return '';
+  }).join('');
+  el.innerHTML = `<div class="cv-set-head"><b>${esc(f.title)}</b><button id="cvSetX">✕</button></div><div class="cv-set-body">${groups || '<div class="cv-pk-empty">该节点没有可调参数</div>'}</div>`;
+  el.hidden = false;
+  $('#cvSetX').onclick = () => { cvSettingsFor = null; el.hidden = true; };
+  $$('.cv-chip', el).forEach(c => c.onclick = () => {
+    if (c.dataset.k === '__ratio') { const [w, h] = c.dataset.v.split('x').map(Number); n.params.w = w; n.params.h = h; }
+    else if (['scale', 'seconds', 'frames', 'duration'].includes(c.dataset.k)) n.params[c.dataset.k] = +c.dataset.v;
+    else n.params[c.dataset.k] = c.dataset.v;
+    cvSave(); cvRenderOne(n);
+  });
+  $$('.cv-fi[data-k]', el).forEach(inp => inp.onchange = () => {
+    n.params[inp.dataset.k] = inp.type === 'number' ? +inp.value : inp.value;
+    cvSave(); cvRenderOne(n);
+  });
+  $$('.cv-switch', el).forEach(sw => sw.onclick = () => { n.params[sw.dataset.k] = !cvParam(n, sw.dataset.k); cvSave(); cvRenderOne(n); });
+}
+
+/* ---------------- 引用菜单（拖出输出） ---------------- */
+let cvMenuEl = null;
+function cvCloseMenu() { if (cvMenuEl) { cvMenuEl.remove(); cvMenuEl = null; document.removeEventListener('pointerdown', cvMenuOutside, true); } }
+function cvMenuOutside(e) { if (cvMenuEl && !cvMenuEl.contains(e.target)) cvCloseMenu(); }
+function cvRefMenu(kind, fromNode, wx, wy, cx, cy) {
+  cvCloseMenu(); cvClosePicker();
+  const accept = state.features.filter(f => {
+    if (f.inputs?.mask) return false;
+    if (kind === 'text') return !NO_PROMPT.includes(f.kind);
+    const pseudo = { id: 'x', feat: f.id };
+    return cvSlots(pseudo).some(s => s.type === kind);
+  });
+  cvMenuEl = document.createElement('div');
+  cvMenuEl.className = 'cv-refmenu';
+  cvMenuEl.style.left = Math.max(10, Math.min(cx, window.innerWidth - 260)) + 'px';
+  cvMenuEl.style.top = Math.max(10, Math.min(cy, window.innerHeight - 400)) + 'px';
+  const byCat = {};
+  accept.forEach(f => (byCat[f.cat] = byCat[f.cat] || []).push(f));
+  cvMenuEl.innerHTML = `<div class="cv-rm-title">引用该节点生成</div><div class="cv-rm-list">${Object.entries(byCat).map(([c, arr]) =>
+    `<div class="cv-pk-cat">${esc(state.cats.find(x => x.id === c)?.name || (c === 'util' ? '工具' : c))}</div>` +
+    arr.map(f => `<div class="cv-pk-item" data-f="${f.id}"><span class="cv-pk-ic">${f.icon || '🧩'}</span> ${esc(f.title)}</div>`).join('')).join('') || '<div class="cv-pk-empty">没有能使用该输出的功能</div>'}</div>`;
+  document.body.appendChild(cvMenuEl);
+  $$('.cv-pk-item', cvMenuEl).forEach(it => it.onclick = () => {
+    const id = 'n' + (CV.seq++);
+    CV.nodes.push({ id, feat: it.dataset.f, x: wx, y: wy, params: {}, uploads: {}, out: [], status: 'idle' });
+    const target = cvNode(id);
+    const s = kind === 'text' ? { slot: 'prompt' } : cvFirstFreeSlot(target, kind);
+    if (s) CV.links.push({ id: 'l' + (CV.seq++), from: { node: fromNode, kind }, to: { node: id, slot: s.slot } });
+    cvCloseMenu();
+    CV.sel = id;
+    cvSave(); cvRenderNodes(); cvRenderDock(); cvSettings(target);
+  });
+  setTimeout(() => document.addEventListener('pointerdown', cvMenuOutside, true), 0);
+}
+
+/* ---------------- 节点选择器（双击/添加） ---------------- */
+let cvPickEl = null;
+function cvClosePicker() { if (cvPickEl) { cvPickEl.remove(); cvPickEl = null; document.removeEventListener('pointerdown', cvPickOutside, true); } }
+function cvPickOutside(e) { if (cvPickEl && !cvPickEl.contains(e.target)) cvClosePicker(); }
+function cvPicker(wx, wy) {
+  cvClosePicker(); cvCloseMenu();
+  cvPickEl = document.createElement('div');
+  cvPickEl.className = 'cv-pickmodal';
+  const list = (q) => {
+    const fs = state.features.filter(f => !q || (f.title + ' ' + (f.desc || '') + ' ' + f.id).toLowerCase().includes(q.toLowerCase()));
+    const byCat = {};
+    fs.forEach(f => (byCat[f.cat] = byCat[f.cat] || []).push(f));
+    cvPickEl.querySelector('.cv-pk-list').innerHTML = Object.entries(byCat).map(([c, arr]) =>
+      `<div class="cv-pk-cat">${esc(state.cats.find(x => x.id === c)?.name || (c === 'util' ? '工具' : c))}</div>` +
+      arr.map(f => `<div class="cv-pk-item" data-f="${f.id}"><span class="cv-pk-ic">${f.icon || '🧩'}</span><div><b>${esc(f.title)}</b><small>${esc((f.desc || '').slice(0, 30))}</small></div>${f.inputs?.mask ? '<i class="cv-pk-mask">蒙版</i>' : ''}</div>`).join('')).join('') || '<div class="cv-pk-empty">没有匹配的功能</div>';
+    $$('.cv-pk-item', cvPickEl).forEach(it => it.onclick = () => {
+      CV.nodes.push({ id: 'n' + (CV.seq++), feat: it.dataset.f, x: wx, y: wy, params: {}, uploads: {}, out: [], status: 'idle' });
+      CV.sel = 'n' + (CV.seq - 1);
+      cvSave(); cvClosePicker(); cvRenderNodes(); cvRenderDock(); cvSettings(cvNode(CV.sel));
+    });
+  };
+  cvPickEl.innerHTML = `<div class="cv-pk-head"><b>选择节点</b><button id="cvPkX">✕</button></div>
+    <input class="cv-pk-search" placeholder="搜索功能…（回车创建第一个）">
+    <div class="cv-pk-list"></div>`;
+  document.body.appendChild(cvPickEl);
+  list('');
+  $('#cvPkX').onclick = cvClosePicker;
+  const inp = cvPickEl.querySelector('.cv-pk-search');
+  inp.oninput = () => list(inp.value.trim());
+  inp.onkeydown = (e) => {
+    if (e.key === 'Enter') { const first = cvPickEl.querySelector('.cv-pk-item'); if (first) first.click(); }
+    if (e.key === 'Escape') cvClosePicker();
+  };
+  setTimeout(() => inp.focus(), 30);
+  setTimeout(() => document.addEventListener('pointerdown', cvPickOutside, true), 0);
+}
+
+/* ---------------- 全局事件 ---------------- */
+function cvBind() {
+  const vp = $('#cvViewport'); if (!vp) return;
+  vp.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.cv-node') || e.target.closest('.cv-toolbar')) return;
+    if (CV.sel) cvSelect(null);
+    const sx = e.clientX, sy = e.clientY, ox = CV.view.x, oy = CV.view.y;
+    vp.setPointerCapture(e.pointerId);
+    const mv = (ev) => { CV.view.x = ox + ev.clientX - sx; CV.view.y = oy + ev.clientY - sy; cvApplyView(); };
+    const up = () => { vp.removeEventListener('pointermove', mv); cvSave(); };
+    vp.addEventListener('pointermove', mv);
+    vp.addEventListener('pointerup', up, { once: true });
+  });
+  vp.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const z0 = CV.view.z;
+    const z = Math.min(2.5, Math.max(0.2, z0 * (e.deltaY < 0 ? 1.12 : 0.89)));
+    const r = vp.getBoundingClientRect();
+    const cx = e.clientX - r.left, cy = e.clientY - r.top;
+    CV.view.x = cx - (cx - CV.view.x) * z / z0; CV.view.y = cy - (cy - CV.view.y) * z / z0;
+    CV.view.z = z; cvApplyView(); cvSave();
+  }, { passive: false });
+  vp.addEventListener('dblclick', (e) => {
+    if (e.target.closest('.cv-node') || e.target.closest('.cv-toolbar')) return;
+    const wr = cvWorld().getBoundingClientRect();
+    cvPicker((e.clientX - wr.left) / CV.view.z - CV_W / 2, (e.clientY - wr.top) / CV.view.z - 30);
+  });
+  const svg = $('#cvEdges');
+  svg.addEventListener('dblclick', (e) => {
+    const lid = e.target.dataset?.lid;
+    if (!lid) return;
+    CV.links = CV.links.filter(l => l.id !== lid);
+    cvSave(); cvRenderNodes();
+  });
+  $('#cvAdd').onclick = () => {
+    const r = $('#cvViewport').getBoundingClientRect();
+    const wr = cvWorld().getBoundingClientRect();
+    cvPicker((r.left + r.width / 2 - wr.left) / CV.view.z - CV_W / 2, (r.top + r.height / 2 - wr.top) / CV.view.z - 100);
+  };
+  $('#cvRunAll').onclick = () => cvRunAll();
+  $('#cvZoomIn').onclick = () => cvZoomBy(1.25);
+  $('#cvZoomOut').onclick = () => cvZoomBy(0.8);
+  $('#cvFit').onclick = () => cvFitView();
+  $('#cvClear').onclick = () => {
+    if (!CV.nodes.length) return;
+    if (confirm('清空画布上所有节点和连线？')) { CV.nodes = []; CV.links = []; CV.sel = null; cvSave(); cvRenderNodes(); cvRenderDock(); cvSettings(null); }
+  };
+  if (!cvBind.keyed) {
+    cvBind.keyed = true;
+    document.addEventListener('keydown', (e) => {
+      if (!CV.alive) return;
+      if ((e.key === 'Delete' || e.key === 'Backspace') && CV.sel && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) {
+        cvDeleteNode(cvNode(CV.sel));
+      }
+    });
+  }
+}
+function cvZoomBy(k) {
+  const r = $('#cvViewport').getBoundingClientRect();
+  const z0 = CV.view.z; const z = Math.min(2.5, Math.max(0.2, z0 * k));
+  const cx = r.width / 2, cy = r.height / 2;
+  CV.view.x = cx - (cx - CV.view.x) * z / z0; CV.view.y = cy - (cy - CV.view.y) * z / z0;
+  CV.view.z = z; cvApplyView(); cvSave();
+}
+function cvFitView() {
+  if (!CV.nodes.length) { CV.view = { x: 80, y: 60, z: 1 }; cvApplyView(); cvSave(); return; }
+  let x1 = 1e9, y1 = 1e9, x2 = -1e9, y2 = -1e9;
+  $$('.cv-node', cvWorld()).forEach(el => {
+    x1 = Math.min(x1, +el.offsetLeft); y1 = Math.min(y1, +el.offsetTop);
+    x2 = Math.max(x2, +el.offsetLeft + el.offsetWidth); y2 = Math.max(y2, +el.offsetTop + el.offsetHeight);
+  });
+  const r = $('#cvViewport').getBoundingClientRect();
+  const z = Math.min(1.5, Math.max(0.2, Math.min((r.width - 80) / (x2 - x1), (r.height - 120) / (y2 - y1))));
+  CV.view.z = z; CV.view.x = (r.width - (x2 - x1) * z) / 2 - x1 * z; CV.view.y = (r.height - (y2 - y1) * z) / 2 - y1 * z;
+  cvApplyView(); cvSave();
+}

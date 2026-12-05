@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Comfy Studio · AI 创作工坊</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎨</text></svg>">
+<style>[hidden]{display:none!important}</style>
+<link rel="stylesheet" href="/style.css?v=43">
+</head>
+<body>
+<div class="bg-glow"></div>
+
+<header class="topbar">
+  <a class="logo" href="#/">
+    <span class="logo-mark">🎨</span>
+    <span class="logo-text">Comfy <b>Studio</b></span>
+    <span class="logo-badge">RTX 4090</span>
+  </a>
+  <nav class="nav">
+    <a href="#/" data-nav="home">功能广场</a>
+    <a href="#/gallery" data-nav="gallery">作品画廊</a>
+    <a href="#/canvas" data-nav="canvas">🌌 无限画布</a>
+  </nav>
+  <div class="status" id="statusPill" title="ComfyUI 服务状态">
+    <span class="dot"></span><span class="txt">检测中</span>
+  </div>
+  <button class="btn ghost sm" id="freeBtn" title="卸载所有模型并释放显存">🧹 清显存</button>
+  <button class="btn ghost sm" id="vramChip" hidden title="大模型已让出显存给 ComfyUI，点击收回（聊天会变快）">🧠 收回显存</button>
+</header>
+
+<main id="main"></main>
+
+<div class="lightbox" id="lightbox" hidden>
+  <div class="lb-backdrop" data-close></div>
+  <div class="lb-body">
+    <button class="lb-close" data-close>✕</button>
+    <div class="lb-media" id="lbMedia"></div>
+    <div class="lb-meta" id="lbMeta"></div>
+  </div>
+</div>
+
+<div class="zoomer" id="zoomer" hidden>
+  <div class="zo-body" id="zoBody"></div>
+  <button class="zo-x" title="关闭（Esc）">✕</button>
+</div>
+
+<div class="modal" id="maskModal" hidden>
+  <div class="modal-card mask-card">
+    <div class="modal-head">
+      <b>涂抹要重绘的区域</b>
+      <div class="mask-tools">
+        <button id="mBrush" class="tool on" title="画笔">🖌️</button>
+        <button id="mEraser" class="tool" title="橡皮">🧽</button>
+        <button id="mClear" class="tool" title="清空">🗑️</button>
+        <input type="range" id="mSize" min="8" max="120" value="42">
+        <button class="btn primary sm" id="mDone">完成</button>
+        <button class="btn ghost sm" data-mclose>取消</button>
+      </div>
+    </div>
+    <div class="mask-stage" id="maskStage"><canvas id="maskCanvas"></canvas></div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<script src="/app.js?v=43"></script>
+<script src="/canvas.js?v=43"></script>
+</body>
+</html>

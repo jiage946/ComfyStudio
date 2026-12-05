@@ -1,0 +1,1174 @@
+/* ============ Comfy Studio 前端 ============ */
+'use strict';
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const NO_PROMPT = ['upscale', 'bgcut', 'tagger', 'describe', 'seedvr2', 'vsr', 'compare'];
+/* 生成前显存切换：若显存被大模型（Strata）占着，先让它让位给 ComfyUI */
+async function vramForGen() {
+  try {
+    const c = await api('/api/vram', { method: 'POST', body: JSON.stringify({ action: 'check' }) });
+    if (c.ok && c.strata && c.need_switch) {
+      toast('🧠 显存被大模型占用，正在切换到 ComfyUI…', 'ok');
+      const f = await api('/api/vram', { method: 'POST', body: JSON.stringify({ action: 'free' }) });
+      if (f.ok) { toast('✅ 已释放显存' + (f.free_mib ? '（现在空闲 ' + (f.free_mib / 1024).toFixed(1) + ' GB）' : '') + '，开始生成', 'ok'); vramChipRefresh(); return true; }
+      toast('显存切换失败：' + (f.error || f.code || '未知') + '，仍尝试生成', 'err');
+      return true;
+    }
+  } catch { /* 切换服务不可达：照常生成 */ }
+  return true;
+}
+const NEED_PROMPT = ['sd', 'flux', 'qwen', 'zimage', 'wanT2V', 'controlnet', 'qwenEdit', 'fluxFill', 'h3T2V'];
+
+const state = {
+  features: null, cats: null, samplers: [], schedulers: [],
+  feature: null, form: {}, uploads: {},
+  job: null, pollTimer: null, catFilter: 'all', galFilter: 'all', health: null,
+};
+
+/* ---------------- 工具 ---------------- */
+const api = async (path, opts) => {
+  const r = await fetch(path, opts ? { headers: { 'Content-Type': 'application/json' }, ...opts } : undefined);
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  if (!r.ok || j.ok === false) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+};
+const fileUrl = (r, dl) => `/api/file?name=${encodeURIComponent(r.name)}&subfolder=${encodeURIComponent(r.subfolder || '')}&type=output${dl ? '&download=1' : ''}`;
+const gcd = (a, b) => b ? gcd(b, a % b) : a;
+const ratioLabel = (w, h) => { const g = gcd(w, h); const rw = w / g, rh = h / g; return (rw <= 32 && rh <= 32) ? `${rw}:${rh}` : `${(w / h).toFixed(2)}:1`; };
+const fmtTime = (iso) => { const d = new Date(iso); return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const toast = (msg, type = '') => {
+  const el = document.createElement('div');
+  el.className = 'toast ' + type; el.textContent = msg;
+  $('#toasts').appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = '.4s'; setTimeout(() => el.remove(), 450); }, type === 'err' ? 6000 : 3200);
+};
+const dataUrlB64 = (du) => du.split(',')[1];
+const thumbOf = (e) => {
+  const r = (e.results || []).find(x => x.kind === 'image') || (e.results || []).find(x => x.kind === 'video') || (e.results || []).find(x => x.kind === 'model');
+  return r || null;
+};
+
+async function shrinkToDataUrl(file, maxSide = 1536) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+    let { naturalWidth: w, naturalHeight: h } = img;
+    const scale = Math.min(1, maxSide / Math.max(w, h));
+    w = Math.round(w * scale / 2) * 2; h = Math.round(h * scale / 2) * 2;
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    cv.getContext('2d').drawImage(img, 0, 0, w, h);
+    const isPng = /png$|webp$/i.test(file.name) && file.size < 8e6;
+    return { dataUrl: cv.toDataURL(isPng ? 'image/png' : 'image/jpeg', 0.92), w, h, name: file.name.replace(/\.\w+$/, isPng ? '.png' : '.jpg') };
+  } finally { URL.revokeObjectURL(url); }
+}
+
+/* ---------------- 路由 ---------------- */
+function navigate() {
+  const h = location.hash.replace(/^#/, '') || '/';
+  stopPoll();
+  if (typeof CV !== 'undefined') CV.alive = false;
+  const parts = h.split('/').filter(Boolean);
+  $$('.nav a').forEach(a => a.classList.remove('on'));
+  if (parts[0] === 'f' && parts[1]) {
+    const f = state.features.find(x => x.id === parts[1]);
+    if (f) { state.feature = f; renderStudio(); $('[data-nav=home]')?.classList.add('on'); return; }
+  }
+  if (parts[0] === 'canvas' && typeof renderCanvas === 'function') { renderCanvas(); $('[data-nav=canvas]')?.classList.add('on'); return; }
+  if (parts[0] === 'gallery') { renderGallery(); $('[data-nav=gallery]')?.classList.add('on'); return; }
+  renderHome(); $('[data-nav=home]')?.classList.add('on');
+}
+window.addEventListener('hashchange', navigate);
+
+/* ---------------- 首页 ---------------- */
+function renderHome() {
+  state.feature = null;
+  const favs = state.favorites || [];
+  const visible = state.features.filter(f => !f.canvasOnly);
+  let feats = state.catFilter === 'all' ? [...visible]
+    : state.catFilter === 'fav' ? visible.filter(f => favs.includes(f.id))
+    : visible.filter(f => f.cat === state.catFilter);
+  feats.sort((a, b) => (favs.includes(b.id) ? 1 : 0) - (favs.includes(a.id) ? 1 : 0));
+  const catName = id => state.cats.find(c => c.id === id)?.name || id;
+  $('#main').innerHTML = `
+    <section class="hero">
+      <h1>你的 ComfyUI，<em>一面工作台</em></h1>
+      <p>基于本机 4090 + ComfyUI 模型库搭建的创作工坊：${state.features.length} 个功能、${state.features.reduce((n, f) => n + (f.models?.length || 0), 0)} 个模型开箱即用，覆盖文生图 / 图像编辑 / 超分 / 视频 / 识别 / 3D。点卡片右上角 ⭐ 收藏常用功能，收藏的自动排前面。</p>
+    </section>
+    <div class="chips">
+      <button class="chip ${state.catFilter === 'all' ? 'on' : ''}" data-cat="all">✨ 全部功能</button>
+      <button class="chip ${state.catFilter === 'fav' ? 'on' : ''}" data-cat="fav">⭐ 我的收藏${favs.length ? ` (${favs.length})` : ''}</button>
+      ${state.cats.map(c => `<button class="chip ${state.catFilter === c.id ? 'on' : ''}" data-cat="${c.id}">${c.icon} ${c.name}</button>`).join('')}
+    </div>
+    <div class="grid">
+      ${feats.length === 0 ? '<div class="empty-tip" style="grid-column:1/-1"><span class="big">⭐</span>还没有收藏，去卡片右上角点一颗星吧</div>' : ''}
+      ${feats.map(f => `
+        <div class="card cat-${f.cat}" data-goto="${f.id}">
+          <button class="fav ${favs.includes(f.id) ? 'on' : ''}" data-fav="${f.id}" title="${favs.includes(f.id) ? '取消收藏' : '收藏'}">${favs.includes(f.id) ? '★' : '☆'}</button>
+          <div class="icon">${f.icon}</div>
+          <h3>${esc(f.title)}</h3>
+          <div class="sub">${esc(f.sub)}</div>
+          <div class="desc">${esc(f.desc)}</div>
+          <div class="tags">${(f.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join('')}<span class="tag">${catName(f.cat)}</span></div>
+          <div class="go">开始创作 →</div>
+        </div>`).join('')}
+    </div>`;
+  $$('#main .chip').forEach(ch => ch.onclick = () => { state.catFilter = ch.dataset.cat; renderHome(); });
+  $$('#main .card').forEach(cd => cd.onclick = () => location.hash = '/f/' + cd.dataset.goto);
+  $$('#main .fav').forEach(btn => btn.onclick = async (e) => {
+    e.stopPropagation();
+    const id = btn.dataset.fav;
+    const on = !(state.favorites || []).includes(id);
+    try {
+      const r = await api('/api/favorites', { method: 'POST', body: JSON.stringify({ feature: id, on }) });
+      state.favorites = r.favorites;
+      renderHome();
+      toast(on ? '已收藏，将排在最前面 ⭐' : '已取消收藏', 'ok');
+    } catch (err) { toast('操作失败：' + err.message, 'err'); }
+  });
+}
+
+/* ---------------- 工作室 ---------------- */
+function defaultForm(f) {
+  const d = f.defaults || {};
+  const r0 = f.ratios ? f.ratios[0] : null;
+  return {
+    model: f.models?.[0]?.v || '', lora: d.lora || '', loraStrength: d.loraStrength ?? 0.85,
+    prompt: '', negative: d.negative ?? '',
+    w: r0 ? r0[1] : 1024, h: r0 ? r0[2] : 1024,
+    steps: d.steps ?? 20, cfg: d.cfg ?? 7, guidance: d.guidance ?? 3.5, shift: d.shift ?? 3.1,
+    sampler: d.sampler || 'euler', scheduler: d.scheduler || 'simple',
+    batch: 1, seed: null, seedFixed: false,
+    frames: d.frames ?? 49, fps: d.fps ?? 16, scale: d.scale ?? 2, quick: false,
+    expand: f.expand ? f.expand[1] ?? 50 : 50,
+    task: d.task || 'zh_vision',
+    faceCount: d.faceCount ?? 300000, pbr: d.pbr !== false,
+    videoFrames: d.videoFrames ?? 20, motionBucket: d.motionBucket ?? 100, threshold: d.threshold ?? 0.35,
+    seconds: d.seconds ?? 5, turbo: d.turbo !== false, duration: d.duration ?? 60, lyrics: '', sizePct: 100, refSize: 'match',
+    shot: f.pControls ? f.pControls.shots[0] : '', gender: '女性', age: d.age ?? 25, expr: '-',
+    light: f.pControls ? f.pControls.lights[0] : '', hair: f.pControls ? f.pControls.hairs[0] : '', hairColor: f.pControls ? f.pControls.hairColors[0] : '',
+    controlType: f.controls ? f.controls[0].v : 'openpose', strength: d.strength ?? 0.8, ctrlEnd: d.ctrlEnd ?? 0.6,
+  };
+}
+
+function uploadZoneHtml(f, key, idx, label, video = false, audio = false) {
+  return `
+  <div class="field"><label>${esc(label)}</label>
+    <div class="drop" data-slot="${key}" data-video="${video ? 1 : 0}" data-audio="${audio ? 1 : 0}"><span class="big">${video ? '🎬' : audio ? '🎵' : '🖼️'}</span>点击或拖拽${video ? '视频（MP4/WebM，≤40MB）' : audio ? '音频（MP3/WAV/FLAC 或视频文件，≤40MB）' : '图片'}到此处${video || audio ? '' : '<br><small style="color:var(--tx3)">自动压缩至 1536px 以内</small>'}</div>
+    <input type="file" class="fileInput" data-slot="${key}" accept="${video ? 'video/*' : audio ? 'audio/*,video/*' : 'image/*'}" hidden>
+    ${key === 'image' && f.inputs?.mask ? `<div id="maskRow" hidden style="margin-top:8px">
+      <button class="mini-btn" id="editMask">✏️ 涂抹要重绘的区域</button>
+      <span class="mask-badge" id="maskBadge" hidden>✓ 已添加蒙版</span></div>` : ''}
+  </div>`;
+}
+
+function renderStudio() {
+  const f = state.feature;
+  if (!state.form[f.id]) state.form[f.id] = defaultForm(f);
+  const F = state.form[f.id];
+  state.uploads = {};
+
+  const imgCount = f.inputs?.image ? (typeof f.inputs.image === 'number' ? f.inputs.image : 1) : 0;
+  const audCount = f.inputs?.audio || 0;
+  const vidCount = f.inputs?.video ? 1 : 0;
+  const showPrompt = !NO_PROMPT.includes(f.kind);
+  const showSteps = ['sd', 'flux', 'qwen', 'qwenEdit', 'tryon', 'fluxFill', 'outpaint', 'wanT2V', 'wanI2V', 'flf2v', 'svd', 'zimage', 'controlnet', 'h3Image', 'portrait'].includes(f.kind);
+  const showCfg = ['sd', 'flux', 'qwen', 'qwenEdit', 'tryon', 'wanT2V', 'wanI2V', 'flf2v', 'svd', 'zimage', 'h3Image', 'portrait'].includes(f.kind);
+  const showBatch = ['sd', 'flux', 'qwen', 'zimage', 'h3Image'].includes(f.kind);
+  const showSampler = ['sd', 'flux', 'qwen', 'zimage', 'h3Image'].includes(f.kind);
+  const showGuidance = f.hasGuidance || ['fluxFill', 'outpaint', 'controlnet'].includes(f.kind);
+  const isTextOut = ['describe', 'tagger'].includes(f.kind);
+
+  $('#main').innerHTML = `
+    <button class="hist-tab" id="histTab">🗂 生成历史</button>
+    <aside class="hist-side" id="histSide">
+      <div class="hs-head"><b>🗂 生成历史</b><button class="mini-btn" id="histClose">✕ 收起</button></div>
+      <div class="hs-tip">拖图片到上传槽即可作为输入</div>
+      <div class="hist-list" id="histList"><span style="color:var(--tx3);font-size:11px">加载中…</span></div>
+    </aside>
+    <div class="studio">
+      <aside class="panel form-panel cat-${f.cat}">
+        <div class="back" id="backHome">← 返回功能广场</div>
+        <h2><span class="icon">${f.icon}</span>${esc(f.title)}</h2>
+        <div class="psub">${esc(f.sub)}</div>
+
+        ${Array.from({ length: imgCount }, (_, i) => {
+          const key = i === 0 ? 'image' : 'image' + (i + 1);
+          const label = f.inputLabels?.[i] || (i === 0 ? '上传图片' : `上传图片 ${i + 1}`);
+          return uploadZoneHtml(f, key, i, label);
+        }).join('')}
+        ${vidCount ? uploadZoneHtml(f, 'video', 0, f.inputLabels?.[0] || '上传视频', true) : ''}
+        ${Array.from({ length: audCount }, (_, i) => {
+          const key = i === 0 ? 'audio' : 'audio' + (i + 1);
+          return uploadZoneHtml(f, key, i, f.audioLabels?.[i] || `参考音频 ${i + 1}`, false, true);
+        }).join('')}
+
+        ${showPrompt ? `
+        <div class="field"><label>${f.kind === 'svd' ? '提示词（SVD 不读文本，可留空）' : esc(f.promptLabel || '提示词')}</label>
+          <textarea id="prompt" placeholder="${esc(f.promptPlaceholder || '用文字描述你想生成的画面，中英文皆可…')}">${esc(F.prompt)}</textarea>
+        </div>` : ''}
+
+        ${f.lyrics ? `
+        <div class="field"><label>歌词 <small style="color:var(--tx3)">[verse] [chorus] [bridge] 标记段落 · 留空 = 纯音乐</small></label>
+          <textarea id="lyrics" rows="6" placeholder="[verse]&#10;……&#10;[chorus]&#10;……">${esc(F.lyrics)}</textarea></div>` : ''}
+
+        ${f.pControls ? `
+        <div class="row2">
+          <div class="field"><label>镜头</label><select id="shot">${f.pControls.shots.map(o => `<option ${o === F.shot ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></div>
+          <div class="field"><label>性别</label><select id="gender">${['女性', '男性'].map(o => `<option ${o === F.gender ? 'selected' : ''}>${o}</option>`).join('')}</select></div>
+        </div>
+        <div class="field"><label>年龄 <span class="val" id="ageVal">${F.age}</span></label>
+          <input type="range" id="age" min="18" max="90" value="${F.age}"></div>
+        <div class="row2">
+          <div class="field"><label>表情</label><select id="expr">${f.pControls.exprs.map(o => `<option ${o === F.expr ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></div>
+          <div class="field"><label>灯光</label><select id="light">${f.pControls.lights.map(o => `<option ${o === F.light ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></div>
+        </div>
+        <div class="row2">
+          <div class="field"><label>发型</label><select id="hair">${f.pControls.hairs.map(o => `<option ${o === F.hair ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></div>
+          <div class="field"><label>发色</label><select id="hairColor">${f.pControls.hairColors.map(o => `<option ${o === F.hairColor ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></div>
+        </div>` : ''}
+
+        ${['sd', 'flux', 'qwen'].includes(f.kind) ? `
+        <div class="field"><details ${F.negative && F.negative !== f.defaults.negative ? 'open' : ''}>
+          <summary style="font-size:12.5px;color:var(--tx2);cursor:pointer;margin-bottom:6px">负向提示词</summary>
+          <textarea id="negative" style="min-height:60px" placeholder="不想出现的内容">${esc(F.negative)}</textarea>
+        </details></div>` : ''}
+
+        ${f.models && f.models.length > 1 ? `
+        <div class="field"><label>模型</label><select id="model">
+          ${f.models.map(m => `<option value="${esc(m.v)}" ${m.v === F.model ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
+        </select></div>` : ''}
+
+        ${f.kind === 'describe' ? `
+        <div class="field"><label>识别模式</label><select id="task">
+          <option value="zh_vision" ${F.task === 'zh_vision' ? 'selected' : ''}>中文详述 · Qwen 视觉大模型</option>
+          <option value="more_detailed_caption" ${F.task === 'more_detailed_caption' ? 'selected' : ''}>超详细英文（Florence2 快）</option>
+          <option value="detailed_caption" ${F.task === 'detailed_caption' ? 'selected' : ''}>详细英文（Florence2）</option>
+          <option value="caption" ${F.task === 'caption' ? 'selected' : ''}>一句话英文（Florence2）</option>
+          <option value="dense_region_caption" ${F.task === 'dense_region_caption' ? 'selected' : ''}>区域密集描述（英文）</option>
+        </select></div>` : ''}
+
+        ${f.kind === 'tagger' ? `
+        <div class="field"><label>标签阈值 <span class="val" id="thresholdVal">${F.threshold}</span></label>
+          <input type="range" id="threshold" min="0.05" max="0.9" step="0.05" value="${F.threshold}"></div>` : ''}
+
+        ${f.controls ? `
+        <div class="field"><label>控制类型</label><select id="controlType">
+          ${f.controls.map(c => `<option value="${c.v}" ${c.v === F.controlType ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}
+        </select></div>
+        <div class="row2">
+          <div class="field"><label>控制强度 <span class="val" id="strengthVal">${F.strength}</span></label>
+            <input type="range" id="strength" min="0.2" max="1.5" step="0.05" value="${F.strength}"></div>
+          <div class="field"><label>作用终点 <span class="val" id="ctrlEndVal">${F.ctrlEnd}</span></label>
+            <input type="range" id="ctrlEnd" min="0.2" max="1" step="0.05" value="${F.ctrlEnd}"></div>
+        </div>` : ''}
+
+        ${f.expand ? `
+        <div class="field"><label>扩展幅度（四周各向外扩）</label><div class="ratio-grid" id="expandGrid">
+          ${f.expand.map(e => `<button class="ratio-btn ${e === F.expand ? 'on' : ''}" data-e="${e}">+${e}%<small>画布</small></button>`).join('')}
+        </div></div>` : ''}
+
+        ${f.loras ? `
+        <div class="field"><label>风格 LoRA</label><select id="lora">
+          ${f.kind === 'tryon' ? '' : '<option value="">不加载</option>'}
+          ${f.loras.map(l => `<option value="${esc(l.v)}" ${l.v === F.lora ? 'selected' : ''}>${esc(l.label)}</option>`).join('')}
+        </select></div>
+        <div class="field" id="loraStrRow" ${F.lora ? '' : 'hidden'}>
+          <label>LoRA 强度 <span class="val" id="loraStrengthVal">${F.loraStrength}</span></label>
+          <input type="range" id="loraStrength" min="0" max="1.5" step="0.05" value="${F.loraStrength}">
+        </div>` : ''}
+
+        ${f.quickLora ? `
+        <div class="field"><label class="switch"><input type="checkbox" id="quick" ${F.quick ? 'checked' : ''}><span class="track"></span>⚡ 4 步极速模式（Lightning）</label></div>` : ''}
+
+        ${f.ratios ? `
+        <div class="field"><label>画面比例</label><div class="ratio-grid" id="ratioGrid">
+          ${f.ratios.map(([label, w, h]) => `<button class="ratio-btn ${w === F.w && h === F.h ? 'on' : ''}" data-w="${w}" data-h="${h}">${label}<small>${w}×${h}</small></button>`).join('')}
+        </div>
+        <div class="row2" style="margin-top:10px">
+          <div class="field" style="margin:0"><label>自定义宽 <span class="val">8 的倍数</span></label><input type="number" id="custW" min="256" max="4096" step="8" value="${F.w}"></div>
+          <div class="field" style="margin:0"><label>自定义高 <span class="val">8 的倍数</span></label><input type="number" id="custH" min="256" max="4096" step="8" value="${F.h}"></div>
+        </div>
+        <div class="field" style="margin-top:10px"><label>尺寸滑杆（等比缩放） <span class="val" id="sizeVal">${F.sizePct ?? 100}%</span></label>
+          <input type="range" id="sizeScale" min="50" max="200" step="5" value="${F.sizePct ?? 100}"></div></div>` : ''}
+
+        ${f.durations ? `
+        <div class="field"><label>最长时长</label><select id="duration">
+          ${f.durations.map(s => `<option value="${s}" ${s === F.duration ? 'selected' : ''}>${s >= 60 ? Math.floor(s / 60) + ' 分' + (s % 60 ? ' ' + (s % 60) + ' 秒' : '') : s + ' 秒'}</option>`).join('')}</select></div>` : ''}
+
+        ${f.seconds ? `
+        <div class="row2">
+          <div class="field"><label>视频时长</label><select id="seconds">
+            ${f.seconds.map(s => `<option value="${s}" ${s === F.seconds ? 'selected' : ''}>${s} 秒</option>`).join('')}</select></div>
+          <div class="field" style="display:flex;align-items:flex-end;padding-bottom:10px"><label class="switch"><input type="checkbox" id="turbo" ${F.turbo ? 'checked' : ''}><span class="track"></span>⚡ ${f.kind === 'h3RefV' ? '4' : '8'} 步 Turbo</label></div>
+        </div>
+        <div style="font-size:11px;color:var(--tx3);margin-top:-6px">关闭 Turbo = 20 步高质量模式</div>` : ''}
+
+        ${f.refModes ? `
+        <div class="field"><label>参考图清晰度</label><select id="refSize">
+          <option value="match" ${F.refSize === 'match' ? 'selected' : ''}>match · 参考图缩到与输出同面积（快）</option>
+          <option value="max" ${F.refSize === 'max' ? 'selected' : ''}>max · 保留 2048px 细节（角色最像，慢数倍）</option>
+        </select></div>` : ''}
+
+        ${f.scales ? `
+        <div class="field"><label>放大倍率</label><div class="ratio-grid" id="scaleGrid">
+          ${f.scales.map(s => `<button class="ratio-btn ${s === F.scale ? 'on' : ''}" data-s="${s}">${s}x<small>超分辨率</small></button>`).join('')}
+        </div></div>` : ''}
+
+        ${f.frames ? `
+        <div class="row2">
+          <div class="field"><label>时长</label><select id="frames">
+            ${f.frames.map(fr => `<option value="${fr}" ${fr === F.frames ? 'selected' : ''}>${fr} 帧 ≈ ${(fr / F.fps).toFixed(1)} 秒</option>`).join('')}
+          </select></div>
+          <div class="field"><label>帧率</label><select id="fps">
+            ${f.fpsOptions.map(fp => `<option value="${fp}" ${fp === F.fps ? 'selected' : ''}>${fp} fps</option>`).join('')}
+          </select></div>
+        </div>` : ''}
+
+        ${f.motion ? `
+        <div class="row2">
+          <div class="field"><label>帧数 <span class="val" id="videoFramesVal">${F.videoFrames}</span></label>
+            <input type="range" id="videoFrames" min="14" max="25" value="${F.videoFrames}"></div>
+          <div class="field"><label>运动幅度 <span class="val" id="motionBucketVal">${F.motionBucket}</span></label>
+            <input type="range" id="motionBucket" min="20" max="200" value="${F.motionBucket}"></div>
+        </div>` : ''}
+
+        ${f.kind === 'hunyuan3d' ? `
+        <div class="field"><label>模型面数 <span class="val" id="faceCountVal">${(F.faceCount / 10000).toFixed(1)} 万</span></label>
+          <input type="range" id="faceCount" min="30000" max="1500000" step="10000" value="${F.faceCount}"></div>
+        <div class="field"><label class="switch"><input type="checkbox" id="pbr" ${F.pbr ? 'checked' : ''}><span class="track"></span>PBR 材质贴图（更真实，稍慢）</label></div>` : ''}
+
+        ${showSteps ? `
+        <div class="field"><label>采样步数 <span class="val" id="stepsVal">${F.steps}</span></label>
+          <input type="range" id="steps" min="1" max="60" value="${F.steps}"></div>` : ''}
+
+        ${showCfg ? `
+        <div class="field"><label>CFG 提示词引导 <span class="val" id="cfgVal">${F.cfg}</span></label>
+          <input type="range" id="cfg" min="0.5" max="16" step="0.5" value="${F.cfg}"></div>` : ''}
+
+        ${(f.hasGuidance || showGuidance) ? `
+        <div class="field"><label>Guidance <span class="val" id="guidanceVal">${F.guidance}</span></label>
+          <input type="range" id="guidance" min="${f.kind === 'fluxFill' || f.kind === 'outpaint' ? 10 : 1}" max="40" step="0.5" value="${F.guidance}"></div>` : ''}
+
+        ${f.hasShift ? `
+        <div class="field"><label>Flow Shift <span class="val" id="shiftVal">${F.shift}</span></label>
+          <input type="range" id="shift" min="1" max="6" step="0.1" value="${F.shift}"></div>` : ''}
+
+        ${showSampler ? `
+        <div class="row2">
+          <div class="field"><label>采样器</label><select id="sampler">
+            ${state.samplers.map(s => `<option ${s === F.sampler ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+          <div class="field"><label>调度器</label><select id="scheduler">
+            ${state.schedulers.map(s => `<option ${s === F.scheduler ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+        </div>` : ''}
+
+        ${showBatch ? `
+        <div class="row2">
+          <div class="field"><label>出图张数</label><select id="batch">${[1, 2, 3, 4].map(n => `<option ${n === F.batch ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+          <div class="field"><label>种子</label>
+            <div style="display:flex;gap:6px">
+              <input type="number" id="seed" placeholder="随机" value="${F.seed ?? ''}" ${F.seedFixed ? '' : 'disabled'} style="flex:1">
+              <button class="mini-btn" id="dice" title="随机种子">🎲</button>
+            </div>
+            <label class="switch" style="margin-top:6px"><input type="checkbox" id="seedFixed" ${F.seedFixed ? 'checked' : ''}><span class="track"></span>固定种子</label>
+          </div>
+        </div>` : ''}
+
+        <div class="gen-bar">
+          <button class="btn primary" id="genBtn" style="flex:1;justify-content:center">🚀 ${isTextOut ? '开始识别' : f.kind === 'hunyuan3d' ? '生成 3D 模型' : f.kind === 'music' ? '生成音乐' : ['h3Video', 'h3T2V', 'h3RefV'].includes(f.kind) ? '生成视频' : '开始生成'}</button>
+        </div>
+        <div class="hint" style="margin-top:8px;font-size:11.5px;color:var(--tx3)">Ctrl / ⌘ + Enter 快速执行 · 首次加载大模型需 1-3 分钟</div>
+      </aside>
+      <div class="splitter" id="splitter" title="拖动调整左右比例"></div>
+
+      <section class="stage panel cat-${f.cat}" id="stage">
+        <div class="stage-empty"><span><span class="big">${f.icon}</span>${isTextOut ? '上传图片，点击「开始识别」' : f.kind === 'hunyuan3d' ? '上传一张图，获得可下载的 GLB 3D 模型' : '配置好左侧参数，点击「开始生成」'}<br>结果会出现在这里</span></div>
+      </section>
+    </div>
+    <div class="panel" style="margin-top:22px">
+      <h2 style="font-size:15px;margin-bottom:12px">🕘 本功能历史</h2>
+      <div class="hist-strip" id="histStrip"><span style="color:var(--tx3);font-size:12px">加载中…</span></div>
+    </div>`;
+
+  wireForm(f);
+  wireSplitter();
+  wireStageResize();
+  /* 抽屉提升到 body：main 的 z-index 堆叠上下文会让 topbar 盖住抽屉头部的收起按钮 */
+  document.querySelectorAll('body > .hist-side, body > .hist-tab').forEach(e => e.remove());
+  const hs = $('#histSide'), ht = $('#histTab');
+  if (hs) document.body.appendChild(hs);
+  if (ht) document.body.appendChild(ht);
+  wireHistDrawer();
+  loadHistStrip(f);
+  loadHistSide();
+}
+
+let drawerGlobalWired = false;
+function closeDrawer() {
+  const side = document.getElementById('histSide'), tab = document.getElementById('histTab');
+  if (!side || !side.classList.contains('open')) return;
+  side.classList.remove('open');
+  if (tab) { tab.style.opacity = '1'; tab.style.pointerEvents = ''; }
+}
+function wireHistDrawer() {
+  const side = $('#histSide'), tab = $('#histTab'), close = $('#histClose');
+  if (!side || !tab) return;
+  const set = (on) => { side.classList.toggle('open', on); tab.style.opacity = on ? '0' : '1'; tab.style.pointerEvents = on ? 'none' : ''; };
+  tab.onclick = () => set(true);
+  close.onclick = () => set(false);
+  if (!drawerGlobalWired) {
+    drawerGlobalWired = true;
+    /* 点抽屉外任意处收起（pointerdown 捕获：拖拽/文本选择不会误触发） */
+    document.addEventListener('pointerdown', e => {
+      const s = document.getElementById('histSide');
+      if (s && s.classList.contains('open') && !s.contains(e.target) && !(e.target.closest && e.target.closest('.hist-tab'))) closeDrawer();
+    }, true);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
+  }
+}
+
+/* ---------------- 左侧全局历史栏（可拖图到上传槽） ---------------- */
+async function loadHistSide() {
+  const box = $('#histList'); if (!box) return;
+  try {
+    const r = await api('/api/history?limit=60');
+    const items = r.history.filter(e => e.status !== 'deleted' && e.results?.length);
+    if (!items.length) { box.innerHTML = '<span style="color:var(--tx3);font-size:11px">还没有历史作品</span>'; return; }
+    box.innerHTML = items.map(e => {
+      const img = e.results.find(x => x.kind === 'image');
+      const vid = e.results.find(x => x.kind === 'video');
+      const th = img || vid;
+      return `<div class="hitem ${img ? '' : 'nodrag'}" data-id="${e.id}" ${img ? 'draggable="true"' : ''}>
+        ${img ? `<img src="${fileUrl(img)}" loading="lazy">` : vid ? `<video src="${fileUrl(vid)}" muted preload="metadata"></video>` : `<div class="hicon">${{ model: '🧊', audio: '🎵' }[e.results[0].kind] || '📝'}</div>`}
+        <div class="cap">${esc(e.featureTitle || e.feature)} · ${fmtTime(e.createdAt)}</div>
+      </div>`;
+    }).join('');
+    $$('.hitem', box).forEach(el => {
+      const e = items.find(x => x.id === el.dataset.id);
+      const img = e.results.find(x => x.kind === 'image');
+      el.addEventListener('dragstart', ev => {
+        if (!img) { ev.preventDefault(); return; }
+        ev.dataTransfer.setData('text/studio-img', JSON.stringify({ name: img.name, subfolder: img.subfolder }));
+        ev.dataTransfer.effectAllowed = 'copy';
+        el.classList.add('drag');
+      });
+      el.addEventListener('dragend', () => el.classList.remove('drag'));
+      el.addEventListener('click', () => openLightbox({ results: e.results, idx: 0, feature: state.features.find(x => x.id === e.feature) || { title: e.featureTitle }, params: e.params, entry: e }));
+    });
+  } catch { box.innerHTML = '<span style="color:var(--tx3);font-size:11px">加载失败</span>'; }
+}
+
+function updateZonePreview(slot) {
+  const r = state.uploads[slot]; if (!r) return;
+  const zone = $(`.drop[data-slot="${slot}"]`); if (!zone) return;
+  zone.innerHTML = `<img class="prev" src="${r.dataUrl}"><div>${esc(r.name)} · ${r.w}×${r.h}</div>
+    <div class="chrow"><button class="mini-btn reup">重新上传</button></div>`;
+  $('.reup', zone).onclick = (e) => { e.stopPropagation(); $(`.fileInput[data-slot="${slot}"]`).click(); };
+  if (slot === 'image') {
+    const mr = $('#maskRow'); if (mr) mr.hidden = false;
+    const mb = $('#maskBadge'); if (mb) mb.hidden = true;
+  }
+}
+
+async function applyHistoryToSlot(slot, ref) {
+  try {
+    const blob = await (await fetch(fileUrl(ref))).blob();
+    const dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
+    const dims = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res({ w: im.naturalWidth, h: im.naturalHeight }); im.onerror = rej; im.src = dataUrl; });
+    state.uploads[slot] = { dataUrl, w: dims.w, h: dims.h, name: ref.name.replace(/\.\w+$/, '.png') };
+    if (slot === 'image') state.uploads.mask = null;
+    updateZonePreview(slot);
+    toast('已载入历史图到上传槽 🖼️', 'ok');
+  } catch (e) { toast('载入失败：' + e.message, 'err'); }
+}
+
+/* 结果区宽高拖拽记忆（原生 resize 握把 + ResizeObserver） */
+function wireStageResize() {
+  const st = $('#stage');
+  if (!st) return;
+  if (state.stageH) st.style.height = state.stageH + 'px';
+  if (state.stageW) st.style.width = state.stageW + 'px';
+  if (window.ResizeObserver) {
+    const cs = getComputedStyle(st);
+    const px = (v) => parseFloat(v) || 0;
+    const ro = new ResizeObserver((entries) => {
+      for (const e of entries) {
+        if (e.target !== st) continue;
+        const h = Math.round(e.contentRect.height + px(cs.paddingTop) + px(cs.paddingBottom));
+        const w = Math.round(e.contentRect.width + px(cs.paddingLeft) + px(cs.paddingRight));
+        let changed = false;
+        if (Math.abs((state.stageH || 0) - h) > 2) { state.stageH = h; changed = true; }
+        if (Math.abs((state.stageW || 0) - w) > 2) { state.stageW = w; changed = true; }
+        if (changed) { try { localStorage.setItem('studioStageH', String(state.stageH)); localStorage.setItem('studioStageW', String(state.stageW)); } catch { } }
+      }
+    });
+    ro.observe(st);
+    window._stageRO = ro;
+  }
+}
+
+/* 左右面板拖拽分隔条（宽度记忆在 localStorage） */
+function wireSplitter() {
+  const sp = $('#splitter'), studio = $('.studio');
+  if (!sp || !studio) return;
+  if (state.formW) studio.style.setProperty('--fw', state.formW + 'px');
+  sp.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    sp.classList.add('drag');
+    const startX = e.clientX, startW = studio.querySelector('.form-panel').getBoundingClientRect().width;
+    const move = (ev) => {
+      const w = Math.min(Math.max(300, startW + ev.clientX - startX), Math.min(860, window.innerWidth - 480));
+      state.formW = w;
+      studio.style.setProperty('--fw', w + 'px');
+    };
+    const up = () => {
+      sp.classList.remove('drag');
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', up);
+      try { localStorage.setItem('studioFormW', String(state.formW)); } catch { }
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+  });
+}
+
+function wireForm(f) {
+  const F = state.form[f.id];
+  const on = (id, ev, fn) => { const el = $('#' + id); if (el) el.addEventListener(ev, fn); };
+  const set = (k, v) => { F[k] = v; };
+
+  $('#backHome').onclick = () => location.hash = '/';
+  on('prompt', 'input', e => set('prompt', e.target.value));
+  on('negative', 'input', e => set('negative', e.target.value));
+  on('model', 'change', e => set('model', e.target.value));
+  on('frames', 'change', e => set('frames', +e.target.value));
+  on('fps', 'change', e => set('fps', +e.target.value));
+  on('batch', 'change', e => set('batch', +e.target.value));
+  on('task', 'change', e => set('task', e.target.value));
+  on('pbr', 'change', e => set('pbr', e.target.checked));
+  on('quick', 'change', e => { set('quick', e.target.checked); if (e.target.checked) toast('极速模式：4 步 / CFG 1', 'ok'); });
+  on('lyrics', 'input', e => set('lyrics', e.target.value));
+  on('duration', 'change', e => set('duration', +e.target.value));
+  on('seconds', 'change', e => set('seconds', +e.target.value));
+  on('turbo', 'change', e => set('turbo', e.target.checked));
+  on('refSize', 'change', e => set('refSize', e.target.value));
+  ['shot', 'gender', 'expr', 'light', 'hair', 'hairColor'].forEach(id => on(id, 'change', e => set(id, e.target.value)));
+
+  const bindRange = (id, key, fmt) => on(id, 'input', e => {
+    set(key, +e.target.value);
+    const vEl = $('#' + id + 'Val'); if (vEl) vEl.textContent = fmt ? fmt(+e.target.value) : e.target.value;
+  });
+  bindRange('steps', 'steps'); bindRange('cfg', 'cfg'); bindRange('guidance', 'guidance');
+  bindRange('shift', 'shift'); bindRange('loraStrength', 'loraStrength');
+  bindRange('threshold', 'threshold'); bindRange('videoFrames', 'videoFrames'); bindRange('motionBucket', 'motionBucket');
+  bindRange('strength', 'strength'); bindRange('ctrlEnd', 'ctrlEnd');
+  bindRange('faceCount', 'faceCount', v => (v / 10000).toFixed(1) + ' 万');
+  bindRange('age', 'age');
+  on('controlType', 'change', e => set('controlType', e.target.value));
+
+  on('sampler', 'change', e => set('sampler', e.target.value));
+  on('scheduler', 'change', e => set('scheduler', e.target.value));
+  on('lora', 'change', e => {
+    set('lora', e.target.value);
+    const row = $('#loraStrRow'); if (row) row.hidden = !e.target.value;
+  });
+  on('seedFixed', 'change', e => {
+    set('seedFixed', e.target.checked);
+    const inp = $('#seed'); inp.disabled = !e.target.checked;
+    if (e.target.checked && !inp.value) { const v = Math.floor(Math.random() * 1e15); inp.value = v; set('seed', v); }
+  });
+  on('seed', 'input', e => set('seed', e.target.value === '' ? null : +e.target.value));
+  on('dice', 'click', () => { const v = Math.floor(Math.random() * 1e15); set('seed', v); const inp = $('#seed'); if (inp) inp.value = v; });
+
+  $$('#ratioGrid .ratio-btn').forEach(b => b.onclick = () => {
+    $$('#ratioGrid .ratio-btn').forEach(x => x.classList.remove('on')); b.classList.add('on');
+    set('w', +b.dataset.w); set('h', +b.dataset.h);
+    F.ratioBase = [F.w, F.h]; F.sizePct = 100;
+    const ss = $('#sizeScale'); if (ss) ss.value = 100;
+    const sv = $('#sizeVal'); if (sv) sv.textContent = '100%';
+    const cw = $('#custW'), ch = $('#custH'); if (cw) cw.value = F.w; if (ch) ch.value = F.h;
+  });
+  const syncCustom = () => {
+    const cw = $('#custW'), ch = $('#custH'); if (!cw || !ch) return;
+    let w = Math.round(+cw.value / 8) * 8, h = Math.round(+ch.value / 8) * 8;
+    w = Math.min(4096, Math.max(256, w || 1024)); h = Math.min(4096, Math.max(256, h || 1024));
+    set('w', w); set('h', h);
+    F.ratioBase = [w, h]; F.sizePct = 100;
+    const ss = $('#sizeScale'); if (ss) ss.value = 100;
+    const sv = $('#sizeVal'); if (sv) sv.textContent = '100%';
+    $$('#ratioGrid .ratio-btn').forEach(x => x.classList.toggle('on', +x.dataset.w === w && +x.dataset.h === h));
+  };
+  /* 尺寸滑杆：按当前比例等比缩放宽高（50%~200%） */
+  on('sizeScale', 'input', e => {
+    const pct = +e.target.value; F.sizePct = pct;
+    const base = F.ratioBase || (F.ratioBase = [F.w, F.h]);
+    const r8 = v => Math.max(256, Math.min(4096, Math.round(v * pct / 100 / 8) * 8));
+    set('w', r8(base[0])); set('h', r8(base[1]));
+    const sv = $('#sizeVal'); if (sv) sv.textContent = pct + '%';
+    const cw = $('#custW'), ch = $('#custH'); if (cw) cw.value = F.w; if (ch) ch.value = F.h;
+  });
+  on('custW', 'change', syncCustom);
+  on('custH', 'change', syncCustom);
+  $$('#scaleGrid .ratio-btn').forEach(b => b.onclick = () => {
+    $$('#scaleGrid .ratio-btn').forEach(x => x.classList.remove('on')); b.classList.add('on');
+    set('scale', +b.dataset.s);
+  });
+  $$('#expandGrid .ratio-btn').forEach(b => b.onclick = () => {
+    $$('#expandGrid .ratio-btn').forEach(x => x.classList.remove('on')); b.classList.add('on');
+    set('expand', +b.dataset.e);
+  });
+
+  /* 上传槽位（文件 + 历史图拖入） */
+  $$('.drop').forEach(zone => {
+    const slot = zone.dataset.slot;
+    const isVid = zone.dataset.video === '1';
+    const isAud = zone.dataset.audio === '1';
+    const fin = $(`.fileInput[data-slot="${slot}"]`);
+    zone.onclick = () => fin.click();
+    zone.ondragover = e => { e.preventDefault(); zone.classList.add('dropover'); };
+    zone.ondragleave = () => zone.classList.remove('dropover');
+    zone.ondrop = e => {
+      e.preventDefault(); zone.classList.remove('dropover');
+      const hist = e.dataTransfer.getData('text/studio-img');
+      if (hist && !isVid && !isAud) { try { applyHistoryToSlot(slot, JSON.parse(hist)); } catch { } return; }
+      if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0], slot, isVid, isAud);
+    };
+    fin.onchange = () => fin.files[0] && handleFile(fin.files[0], slot, isVid, isAud);
+  });
+  $('#editMask')?.addEventListener('click', openMaskEditor);
+
+  $('#genBtn').addEventListener('click', generate);
+  document.addEventListener('keydown', ctrlEnter);
+  function ctrlEnter(e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && state.feature === f) generate();
+  }
+}
+
+async function handleFile(file, slot = 'image', isVideo = false, isAudio = false) {
+  try {
+    if (isVideo || isAudio) {
+      if (file.size > 40 * 1024 * 1024) return toast('文件请控制在 40MB 以内', 'err');
+      const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+      const keepExt = isAudio ? /\.(mp3|wav|m4a|aac|ogg|flac|opus|mp4|webm|mov)$/i.test(file.name) : true;
+      state.uploads[slot] = { dataUrl, name: keepExt ? file.name : file.name.replace(/\.\w+$/, isAudio ? '.mp3' : '.png'), w: 0, h: 0 };
+      const zone = $(`.drop[data-slot="${slot}"]`);
+      zone.innerHTML = `<div style="font-size:34px;margin-bottom:6px">${isAudio ? '🎵' : '🎬'}</div><b>${esc(file.name)}</b><br><small style="color:var(--tx3)">${(file.size / 1024 / 1024).toFixed(1)} MB · 点击重新选择</small>`;
+      return;
+    }
+    const r = await shrinkToDataUrl(file, 1536);
+    state.uploads[slot] = r;
+    if (slot === 'image') state.uploads.mask = null;
+    const zone = $(`.drop[data-slot="${slot}"]`);
+    zone.innerHTML = `<img class="prev" src="${r.dataUrl}"><div>${esc(file.name)} · ${r.w}×${r.h}</div>
+      <div class="chrow"><button class="mini-btn reup">重新上传</button></div>`;
+    $('.reup', zone).onclick = (e) => { e.stopPropagation(); $(`.fileInput[data-slot="${slot}"]`).click(); };
+    if (slot === 'image') {
+      const mr = $('#maskRow'); if (mr) mr.hidden = false;
+      const mb = $('#maskBadge'); if (mb) mb.hidden = true;
+    }
+  } catch (e) { toast('文件读取失败: ' + e.message, 'err'); }
+}
+
+/* ---------------- 蒙版编辑器 ---------------- */
+let maskCtx = null, maskTrueCtx = null, maskDrawing = false, maskMode = 'brush', maskSize = 42;
+function openMaskEditor() {
+  const up = state.uploads.image;
+  if (!up) return toast('请先上传图片', 'err');
+  const modal = $('#maskModal'); modal.hidden = false;
+  const cv = $('#maskCanvas');
+  const maxW = Math.min(880, window.innerWidth - 80), maxH = window.innerHeight - 200;
+  const sc = Math.min(maxW / up.w, maxH / up.h, 1);
+  cv.width = Math.round(up.w * sc); cv.height = Math.round(up.h * sc);
+  cv._true = document.createElement('canvas'); cv._true.width = up.w; cv._true.height = up.h;
+  maskCtx = cv.getContext('2d'); maskTrueCtx = cv._true.getContext('2d');
+  const img = new Image();
+  img.onload = () => { maskCtx.drawImage(img, 0, 0, cv.width, cv.height); maskCtx.globalAlpha = 1; };
+  img.src = up.dataUrl;
+
+  const pos = (e) => {
+    const r = cv.getBoundingClientRect();
+    return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height];
+  };
+  const stroke = (e) => {
+    if (!maskDrawing) return;
+    const [x, y] = pos(e);
+    maskCtx.globalCompositeOperation = maskMode === 'brush' ? 'source-over' : 'destination-out';
+    maskCtx.fillStyle = 'rgba(255,70,110,.85)';
+    maskCtx.beginPath(); maskCtx.arc(x, y, maskSize * (cv.width / up.w) / 2, 0, 7); maskCtx.fill();
+    maskTrueCtx.globalCompositeOperation = maskMode === 'brush' ? 'source-over' : 'destination-out';
+    maskTrueCtx.fillStyle = '#fff';
+    maskTrueCtx.beginPath(); maskTrueCtx.arc(x, y, maskSize / 2, 0, 7); maskTrueCtx.fill();
+    cv._dirty = true;
+  };
+  cv.onpointerdown = e => { maskDrawing = true; cv.setPointerCapture(e.pointerId); stroke(e); };
+  cv.onpointermove = stroke;
+  cv.onpointerup = () => maskDrawing = false;
+
+  $('#mBrush').onclick = () => { maskMode = 'brush'; $('#mBrush').classList.add('on'); $('#mEraser').classList.remove('on'); };
+  $('#mEraser').onclick = () => { maskMode = 'eraser'; $('#mEraser').classList.add('on'); $('#mBrush').classList.remove('on'); };
+  $('#mClear').onclick = () => {
+    maskCtx.clearRect(0, 0, cv.width, cv.height);
+    const i = new Image(); i.onload = () => maskCtx.drawImage(i, 0, 0, cv.width, cv.height); i.src = up.dataUrl;
+    maskTrueCtx.clearRect(0, 0, up.w, up.h);
+  };
+  $('#mSize').oninput = e => maskSize = +e.target.value;
+  $('#mDone').onclick = () => {
+    if (!cv._dirty) return toast('还没有涂抹任何区域', 'err');
+    state.uploads.mask = { dataUrl: cv._true.toDataURL('image/png'), name: 'mask.png' };
+    modal.hidden = true;
+    const mb = $('#maskBadge'); if (mb) mb.hidden = false;
+    toast('蒙版已就绪 🎭', 'ok');
+  };
+  $$('[data-mclose]').forEach(b => b.onclick = () => modal.hidden = true);
+}
+
+/* ---------------- 生成 + 轮询 ---------------- */
+function collectParams(f) {
+  const F = state.form[f.id];
+  const p = {
+    model: F.model, prompt: F.prompt, negative: F.negative,
+    steps: F.steps, cfg: F.cfg, sampler: F.sampler, scheduler: F.scheduler,
+    batch: F.batch, seed: F.seed, seedFixed: F.seedFixed,
+  };
+  if (f.ratios) { p.w = F.w; p.h = F.h; }
+  if (f.frames) { p.frames = F.frames; p.fps = F.fps; }
+  if (f.motion) { p.videoFrames = F.videoFrames; p.motionBucket = F.motionBucket; }
+  if (f.scales) {
+    p.scale = F.scale;
+    if (state.uploads.image) { p.srcW = state.uploads.image.w; p.srcH = state.uploads.image.h; }
+  }
+  if (f.expand) {
+    p.expand = F.expand;
+    if (state.uploads.image) { p.srcW = state.uploads.image.w; p.srcH = state.uploads.image.h; }
+  }
+  if (F.lora) { p.lora = F.lora; p.loraStrength = F.loraStrength; }
+  if (f.hasGuidance || f.kind === 'fluxFill' || f.kind === 'outpaint') p.guidance = F.guidance;
+  if (f.hasShift) p.shift = F.shift;
+  if (f.quickLora) p.quick = F.quick;
+  if (f.kind === 'describe') p.task = F.task;
+  if (f.lyrics) p.lyrics = F.lyrics;
+  if (f.durations) p.duration = F.duration;
+  if (f.seconds) p.seconds = F.seconds;
+  if (f.turbo) p.turbo = F.turbo;
+  if (f.refModes) p.refSize = F.refSize;
+  if (f.pControls) { p.shot = F.shot; p.gender = F.gender; p.age = F.age; p.expr = F.expr; p.light = F.light; p.hair = F.hair; p.hairColor = F.hairColor; }
+  if (f.kind === 'tagger') p.threshold = F.threshold;
+  if (f.kind === 'hunyuan3d') { p.faceCount = F.faceCount; p.pbr = F.pbr; }
+  if (f.controls) { p.controlType = F.controlType; p.strength = F.strength; p.ctrlEnd = F.ctrlEnd; }
+  if (f.kind === 'fluxFill') { p.cfg = 1; }
+  if (['music', 'h3Video', 'h3T2V', 'h3RefV'].includes(f.kind)) { p.steps = null; p.cfg = null; }
+  return p;
+}
+
+async function generate() {
+  const f = state.feature; if (!f) return;
+  const btn = $('#genBtn'); if (btn?.disabled) return;
+  if (NEED_PROMPT.includes(f.kind) && !state.form[f.id].prompt.trim()) return toast('请先输入提示词', 'err');
+  const imgCount = f.inputs?.image ? (typeof f.inputs.image === 'number' ? f.inputs.image : 1) : 0;
+  const optImgs = !!f.optionalImages;
+  if (imgCount >= 1 && !state.uploads.image) return toast('请先上传图片', 'err');
+  if (imgCount >= 2 && !state.uploads.image2 && !optImgs) return toast(f.inputLabels?.[1] ? '请上传' + f.inputLabels[1] : '请上传第二张图片', 'err');
+  if (f.inputs?.video && !state.uploads.video) return toast('请先上传视频', 'err');
+  if (f.inputs?.mask && !state.uploads.mask) return toast('请先涂抹蒙版（点「涂抹要重绘的区域」）', 'err');
+
+  const uploads = {};
+  for (const key of ['image', 'image2', 'image3', 'image4', 'image5', 'image6', 'image7', 'image8', 'image9', 'mask', 'video', 'audio', 'audio2', 'audio3']) {
+    if (state.uploads[key]) uploads[key] = { name: state.uploads[key].name, b64: dataUrlB64(state.uploads[key].dataUrl) };
+  }
+
+  const body = { feature: f.id, params: collectParams(f), uploads: Object.keys(uploads).length ? uploads : undefined };
+  state.job = { id: null, feature: f };
+  renderRunning('正在提交任务…');
+  try {
+    await vramForGen();
+    const r = await api('/api/generate', { method: 'POST', body: JSON.stringify(body) });
+    state.job.id = r.id;
+    startPoll(r.id);
+  } catch (e) {
+    renderError(e.message);
+    toast('提交失败：' + e.message, 'err');
+  }
+}
+
+function startPoll(id) {
+  stopPoll();
+  const tick = async () => {
+    try {
+      const s = await api('/api/status/' + id);
+      if (s.status === 'done') { stopPoll(); renderResults(s.results || []); toast('完成 🎉', 'ok'); loadHistStrip(state.feature); loadHistSide(); }
+      else if (s.status === 'error') { stopPoll(); renderError(s.error || '执行失败'); toast('执行失败', 'err'); loadHistStrip(state.feature); }
+      else { updateRunning(s); state.pollTimer = setTimeout(tick, 1300); }
+    } catch (e) {
+      updateRunning({ status: 'queued', note: e.message });
+      state.pollTimer = setTimeout(tick, 2500);
+    }
+  };
+  tick();
+}
+function stopPoll() { if (state.pollTimer) { clearTimeout(state.pollTimer); state.pollTimer = null; } }
+
+const STAGE_HINTS = ['排队中，前面的任务快好了…', '大模型正在装载进显存（首次较慢）…', '扩散推理进行中…', '解码收尾，马上就好…', 'GPU 全速运转中 🔥'];
+function renderRunning(title, sub) {
+  const st = $('#stage'); if (!st) return;
+  st.innerHTML = `<div class="panel run-card" style="width:100%;background:transparent;border:none">
+    <div class="run-title"><div class="spinner"></div><b id="runTitle">${esc(title)}</b><span class="run-time" id="runTime"></span></div>
+    <div class="progress indet" id="runProg"><div class="bar" id="runBar"></div></div>
+    <div class="run-sub" id="runSub">${esc(sub || STAGE_HINTS[0])}</div>
+    <div style="margin-top:16px;display:flex;gap:10px">
+      <button class="btn ghost sm" id="stopBtn" style="color:var(--err);border-color:rgba(255,93,122,.4)">⏹ 停止</button>
+      <button class="btn ghost sm" id="cancelWatch">后台运行</button>
+    </div>
+  </div>`;
+  window._runStart = Date.now();
+  clearInterval(window._runTimer);
+  window._runTimer = setInterval(() => {
+    const el = $('#runTime'); if (!el) return;
+    el.textContent = '已用时 ' + Math.round((Date.now() - window._runStart) / 1000) + 's';
+  }, 1000);
+  $('#stopBtn').onclick = () => { if (state.job?.id) cancelJob(state.job.id); };
+  $('#cancelWatch').onclick = () => { stopPoll(); clearInterval(window._runTimer); renderIdle(); toast('任务继续在后台执行，可到作品画廊查看', 'ok'); };
+}
+async function cancelJob(id) {
+  const btn = $('#stopBtn'); if (btn) { btn.disabled = true; btn.textContent = '停止中…'; }
+  try {
+    await api('/api/cancel/' + id, { method: 'POST' });
+    stopPoll(); clearInterval(window._runTimer);
+    renderError('已手动取消（ComfyUI 中断需要几秒生效）');
+    toast('任务已取消', 'ok');
+    loadHistStrip(state.feature); loadHistSide();
+  } catch (e) { toast('取消失败：' + e.message, 'err'); if (btn) { btn.disabled = false; btn.textContent = '⏹ 停止'; } }
+}
+function updateRunning(s) {
+  const bar = $('#runBar'), title = $('#runTitle'), sub = $('#runSub');
+  if (!bar) return;
+  if (s.status === 'running') {
+    if (title) title.textContent = s.progress ? `执行中 ${s.progress}%` : '执行中…';
+    bar.style.width = (s.progress || 5) + '%';
+    $('#runProg')?.classList.toggle('indet', !s.progress);
+    if (sub) sub.textContent = (s.progress ? `已完成 ${s.progress}% · ` : '') + STAGE_HINTS[2 + ((Date.now() / 4000 | 0) % 3)];
+  } else {
+    if (title) title.textContent = s.pos ? `排队中 · 前面还有 ${s.pos} 个任务` : '排队中…';
+    if (sub) sub.textContent = STAGE_HINTS[0];
+  }
+}
+function renderIdle() {
+  const st = $('#stage'), f = state.feature; if (!st) return;
+  st.innerHTML = `<div class="stage-empty"><span><span class="big">${f.icon}</span>等待执行</span></div>`;
+}
+window.renderIdle = renderIdle;
+function renderError(msg) {
+  const st = $('#stage'); if (!st) return;
+  st.innerHTML = `<div class="panel run-card err-card" style="width:100%;background:transparent">
+    <div class="run-title">❌ <b>执行失败</b></div>
+    <div class="msg">${esc(msg)}</div>
+    <button class="btn primary sm" onclick="generate()">重试</button>
+    <button class="btn ghost sm" onclick="renderIdle()" style="margin-left:8px">关闭</button>
+  </div>`;
+}
+
+/* ---------------- 结果渲染 ---------------- */
+function renderResults(results) {
+  const st = $('#stage'), f = state.feature; if (!st) return;
+  const media = results.filter(r => r.kind !== 'text');
+  const texts = results.filter(r => r.kind === 'text');
+  const single = media.length === 1;
+  st.innerHTML = `
+    ${texts.map(t => `
+      <div class="panel text-out">
+        <div class="to-head">📝 识别结果 <button class="mini-btn cp" style="margin-left:auto">📋 复制</button></div>
+        <div class="to-body">${esc(t.content)}</div>
+      </div>`).join('')}
+    <div class="results ${single ? 'single' : ''}">
+      ${media.map((r, i) => `<div class="result-item">
+        ${r.kind === 'video' ? `<video src="${fileUrl(r)}" controls loop autoplay muted playsinline></video>`
+          : r.kind === 'model' ? `<div class="model-card"><span class="big">🧊</span><b>${esc(r.name.split('/').pop())}</b><span class="dim">3D 模型文件 · 支持 Blender / three.js / Windows 3D 查看器</span></div>`
+          : r.kind === 'audio' ? `<div class="audio-card"><span class="big">🎵</span><audio src="${fileUrl(r)}" controls preload="metadata"></audio></div>`
+          : `<img src="${fileUrl(r)}" loading="lazy" data-zoom="${i}">`}
+        <div class="ops">
+          ${r.kind === 'image' ? `<button title="查看大图" data-zoom="${i}">🔍</button>` : ''}
+          <button title="下载" data-dl="${i}">⬇️</button>
+        </div>
+        <div class="done-tag">${r.kind === 'model' ? 'GLB' : r.kind === 'video' ? '视频' : r.kind === 'audio' ? '音频' : '图片'}</div>
+      </div>`).join('')}
+    </div>
+    <div class="panel params-echo">
+      ${results.length} 个产出 · 功能 <code>${esc(f.title)}</code>
+      ${state.form[f.id].model ? ` · 模型 <code>${esc(String(state.form[f.id].model).split('/').pop())}</code>` : ''}
+      ${state.form[f.id].lora ? ` · LoRA <code>${esc(state.form[f.id].lora.split('/').pop())}</code>` : ''}
+      ${state.form[f.id].w && f.ratios ? ` · 尺寸 <code>${state.form[f.id].w}×${state.form[f.id].h}</code>` : ''}
+      ${state.form[f.id].steps ? ` · 步数 <code>${state.form[f.id].steps}</code>` : ''}
+      <button class="btn ghost sm" style="margin-left:12px" id="reroll">🎲 换种子再抽</button>
+    </div>`;
+  $$('#stage [data-dl]').forEach(b => b.onclick = () => window.open(fileUrl(media[+b.dataset.dl], true)));
+  $$('#stage [data-zoom]').forEach(b => b.onclick = () => openLightbox({ results: media, idx: +b.dataset.zoom, feature: f, params: state.form[f.id] }));
+  const cp = $('.cp'); if (cp) cp.onclick = () => { navigator.clipboard.writeText(texts.map(t => t.content).join('\n\n')); toast('已复制到剪贴板', 'ok'); };
+  const rr = $('#reroll'); if (rr) rr.onclick = generate;
+}
+
+/* ---------------- 历史条 / 画廊 ---------------- */
+async function loadHistStrip(f) {
+  const box = $('#histStrip'); if (!box) return;
+  try {
+    const r = await api('/api/history?feature=' + f.id + '&limit=10');
+    const items = r.history.filter(e => e.status !== 'deleted');
+    if (!items.length) { box.innerHTML = '<span style="color:var(--tx3);font-size:12px">还没有作品，生成第一个吧</span>'; return; }
+    box.innerHTML = items.map(e => {
+      const th = thumbOf(e);
+      return `<div class="hist-thumb" data-id="${e.id}">
+        ${th ? (th.kind === 'video' ? `<video src="${fileUrl(th)}" muted></video>` : th.kind === 'model' ? `<div class="st">🧊</div>` : `<img src="${fileUrl(th)}" loading="lazy">`)
+          : `<div class="st ${e.status === 'error' ? 'err' : ''}">${e.status === 'error' ? '✕ 失败' : e.status === 'running' ? '生成中…' : { text: '📝 文本', audio: '🎵 音频' }[e.results?.[0]?.kind] || ''}</div>`}
+      </div>`;
+    }).join('');
+    $$('.hist-thumb', box).forEach(t => t.onclick = () => {
+      const e = items.find(x => x.id === t.dataset.id);
+      if (e?.results?.length) openLightbox({ results: e.results, idx: 0, feature: f, params: e.params, entry: e });
+      else if (e?.status === 'error') toast('该任务失败：' + (e.error || ''), 'err');
+      else { toast('任务进行中，稍后到画廊查看…'); api('/api/status/' + e.id).catch(() => { }); }
+    });
+  } catch (e) { box.innerHTML = '<span style="color:var(--tx3);font-size:12px">历史加载失败</span>'; }
+}
+
+async function renderGallery() {
+  $('#main').innerHTML = `
+    <section class="hero" style="padding-top:10px"><h1>作品<em>画廊</em></h1>
+    <p>所有通过 Comfy Studio 生成的作品，点击查看大图与参数，支持一键回填。</p></section>
+    <div class="chips" id="galChips">
+      <button class="chip on" data-g="all">全部</button>
+      ${state.cats.map(c => `<button class="chip" data-g="${c.id}">${c.icon} ${c.name}</button>`).join('')}
+    </div>
+    <div class="gal-grid" id="galGrid"><div class="empty-tip"><span class="big">⏳</span>加载中…</div></div>`;
+  $$('#galChips .chip').forEach(ch => ch.onclick = () => {
+    state.galFilter = ch.dataset.g;
+    $$('#galChips .chip').forEach(x => x.classList.toggle('on', x === ch));
+    drawGallery();
+  });
+  await drawGallery();
+}
+let galCache = [];
+async function drawGallery() {
+  const grid = $('#galGrid'); if (!grid) return;
+  try {
+    const r = await api('/api/history?limit=200');
+    galCache = r.history.filter(e => e.status !== 'deleted');
+    galCache.filter(e => e.status === 'running').slice(0, 5).forEach(e => api('/api/status/' + e.id).catch(() => { }));
+    const items = state.galFilter === 'all' ? galCache : galCache.filter(e => e.cat === state.galFilter);
+    if (!items.length) { grid.innerHTML = '<div class="empty-tip"><span class="big">🖼️</span>还没有作品<br>去功能广场创作第一个吧</div>'; return; }
+    grid.innerHTML = items.map(e => {
+      const th = thumbOf(e);
+      const f = state.features.find(x => x.id === e.feature);
+      const txt = e.results?.find(x => x.kind === 'text');
+      return `<div class="gal-item" data-id="${e.id}">
+        <div class="media">${th
+          ? (th.kind === 'video' ? `<video src="${fileUrl(th)}" muted preload="metadata"></video><div class="vidicon">▶ 视频</div>`
+            : th.kind === 'model' ? `<div class="m3d">🧊</div><div class="vidicon">3D</div>`
+            : `<img src="${fileUrl(th)}" loading="lazy">`)
+          : txt ? `<div class="mtext">📝</div>` : `<span style="color:var(--tx3);font-size:12px">${e.status === 'error' ? '✕ 生成失败' : e.status === 'running' ? '⏳ 生成中…' : '—'}</span>`}</div>
+        <div class="cap"><span class="ftag">${esc(f?.title || e.featureTitle || e.feature)}</span><p>${esc(e.params?.prompt || txt?.content?.slice(0, 60) || '(无提示词)')}</p></div>
+      </div>`;
+    }).join('');
+    $$('.gal-item', grid).forEach(el => el.onclick = () => {
+      const e = galCache.find(x => x.id === el.dataset.id);
+      if (e?.results?.length) {
+        const f = state.features.find(x => x.id === e.feature);
+        openLightbox({ results: e.results, idx: 0, feature: f || { title: e.featureTitle }, params: e.params, entry: e });
+      } else if (e?.status === 'error') toast('该任务失败：' + (e.error || ''), 'err');
+      else toast('任务还在生成中…');
+    });
+  } catch (e) { grid.innerHTML = `<div class="empty-tip">加载失败：${esc(e.message)}</div>`; }
+}
+
+/* ---------------- Lightbox ---------------- */
+function openLightbox({ results, idx, feature, params, entry }) {
+  const lb = $('#lightbox'); lb.hidden = false;
+  const render = (i) => {
+    const r = results[i];
+    $('#lbMedia').classList.remove('cmpmode');
+    $('#lbMedia').innerHTML = r.kind === 'text' ? `<div class="lb-text">${esc(r.content)}</div>`
+      : r.kind === 'video' ? `<video src="${fileUrl(r)}" controls autoplay loop playsinline></video>`
+      : r.kind === 'audio' ? `<div class="lb-audio"><span>🎵</span><audio src="${fileUrl(r)}" controls autoplay></audio></div>`
+      : r.kind === 'model' ? `<div class="lb-text" style="text-align:center">🧊<br><br>3D 模型文件<br><small>请下载后用查看器打开</small></div>`
+      : `<img src="${fileUrl(r)}">${r.name ? '<button class="lb-zoom" title="查看大图：滚轮缩放看细节 · 拖动平移 · 双击复位">⛶ 大图</button><button class="lb-cmp" title="与另一张图片对比（左右滑动）">⇄ 对比</button>' : ''}`;
+    const p = params || {};
+    $('#lbMeta').innerHTML = `
+      <h4>${esc(feature?.title || '')}</h4>
+      ${p.prompt ? `<div class="kv"><b>提示词</b>${esc(p.prompt)}</div>` : ''}
+      ${p.model ? `<div class="kv"><b>模型</b>${esc(String(p.model).split('/').pop())}</div>` : ''}
+      ${p.lora ? `<div class="kv"><b>LoRA</b>${esc(String(p.lora).split('/').pop())}</div>` : ''}
+      ${p.size ? `<div class="kv"><b>尺寸</b>${esc(p.size)}</div>` : (p.w ? `<div class="kv"><b>尺寸</b>${p.w}×${p.h}</div>` : '')}
+      ${p.steps ? `<div class="kv"><b>步数</b>${p.steps}</div>` : ''}
+      ${p.frames ? `<div class="kv"><b>帧数</b>${p.frames}</div>` : ''}
+      ${p.duration ? `<div class="kv"><b>最长时长</b>${p.duration} 秒</div>` : ''}
+      ${p.seconds ? `<div class="kv"><b>视频时长</b>${p.seconds} 秒</div>` : ''}
+      ${p.scale ? `<div class="kv"><b>放大</b>${p.scale}x</div>` : ''}
+      ${p.expand ? `<div class="kv"><b>扩图</b>+${p.expand}%</div>` : ''}
+      ${p.faceCount ? `<div class="kv"><b>面数</b>${(p.faceCount / 10000).toFixed(1)} 万</div>` : ''}
+      ${entry ? `<div class="kv"><b>时间</b>${fmtTime(entry.createdAt)} · ${entry.status === 'done' ? '✓ 完成' : entry.status}</div>` : ''}
+      <div class="kv"><b>文件</b>${esc(r.name || r.kind)}</div>
+      <div class="acts">
+        ${r.kind === 'text' ? `<button class="btn primary sm" id="lbCopy">📋 复制文本</button>` : ''}
+        ${r.name ? `<button class="btn ${r.kind === 'text' ? 'ghost' : 'primary'} sm" onclick="window.open('${fileUrl(r, true)}')">⬇️ 下载</button>` : ''}
+        ${results.length > 1 ? `<button class="btn ghost sm" id="lbPrev">← 上一项</button><button class="btn ghost sm" id="lbNext">下一项 →</button>` : ''}
+        ${entry && feature?.id ? `<button class="btn ghost sm" id="lbBackfill">📋 回填参数到工作室</button>` : ''}
+      </div>`;
+    const pv = $('#lbPrev'), nx = $('#lbNext');
+    if (pv) pv.onclick = (e) => { e.stopPropagation(); render((i - 1 + results.length) % results.length); };
+    if (nx) nx.onclick = (e) => { e.stopPropagation(); render((i + 1) % results.length); };
+    const cp = $('#lbCopy');
+    if (cp) cp.onclick = () => { navigator.clipboard.writeText(r.content); toast('已复制', 'ok'); };
+    const bf = $('#lbBackfill');
+    if (bf) bf.onclick = () => {
+      const F = defaultForm(feature);
+      Object.assign(F, {
+        prompt: p.prompt || '', model: p.model || F.model, lora: p.lora || '',
+        steps: p.steps || F.steps, negative: p.negative ?? F.negative,
+      });
+      state.form[feature.id] = F;
+      lb.hidden = true;
+      location.hash = '/f/' + feature.id;
+      toast('参数已回填（图片需重新上传）', 'ok');
+    };
+    /* 「大图」：单独弹出纯图片全屏查看（滚轮缩放） */
+    const zbtn = $('#lbMedia .lb-zoom');
+    if (zbtn) zbtn.onclick = (e) => { e.stopPropagation(); openZoomer({ srcs: [fileUrl(r)], labels: [r.name] }); };
+    /* 「对比」：选另一张图，进入全屏 A/B 滑动对比 */
+    const cbtn = $('#lbMedia .lb-cmp');
+    if (cbtn) {
+      const media2 = $('#lbMedia');
+      cbtn.onclick = async (e) => {
+        e.stopPropagation();
+        const seen = new Set(); const cands = [];
+        const add = (rr) => { if (rr && rr.kind === 'image' && rr.name) { const k = rr.name + '|' + (rr.subfolder || ''); if (!seen.has(k)) { seen.add(k); cands.push(rr); } } };
+        results.forEach(add);
+        try { const h = await api('/api/history?limit=150'); (h.history || []).forEach(en => (en.results || []).forEach(add)); } catch { /* 历史拉不到就用当前组 */ }
+        const others = cands.filter(x => !(x.name === r.name && (x.subfolder || '') === (r.subfolder || '')));
+        if (!others.length) { toast('还没有其它图片可对比', 'err'); return; }
+        const pick = document.createElement('div'); pick.className = 'cmp-pick';
+        pick.innerHTML = `<div class="cmp-pick-h"><b>与哪张对比？（左侧为当前图 A）</b><button class="cmp-pick-x">✕</button></div><div class="cmp-grid">${others.slice(0, 60).map((x, j) => `<div class="cmp-th" data-j="${j}" title="${esc(x.name)}"><img loading="lazy" src="${fileUrl(x)}"></div>`).join('')}</div>`;
+        media2.appendChild(pick);
+        pick.querySelector('.cmp-pick-x').onclick = (ev) => { ev.stopPropagation(); pick.remove(); };
+        pick.addEventListener('click', (ev) => {
+          const th = ev.target.closest('.cmp-th'); if (!th) return;
+          pick.remove();
+          const b = others[+th.dataset.j];
+          openZoomer({ srcs: [fileUrl(r), fileUrl(b)], labels: [r.name, b.name] });
+        });
+      };
+    }
+  };
+  render(idx);
+  $$('[data-close]', lb).forEach(el => el.onclick = () => lb.hidden = true);
+  document.addEventListener('keydown', function k(e) { if (e.key === 'Escape') { lb.hidden = true; document.removeEventListener('keydown', k); } });
+}
+/* 全屏图片查看器：单图 = 滚轮缩放/拖动平移/双击复位；两张 = A/B 滑动对比（缩放平移同步） */
+function openZoomer({ srcs, labels }) {
+  const z = $('#zoomer'); const body = $('#zoBody');
+  const cmp = srcs.length === 2;
+  z.hidden = false; z.classList.toggle('cmp', cmp);
+  body.innerHTML = cmp
+    ? `<div class="zo-half l"><div class="zo-in"><img src="${srcs[0]}" draggable="false"></div></div>
+       <div class="zo-half r"><div class="zo-in"><img src="${srcs[1]}" draggable="false"></div></div>
+       <div class="zo-line"><i></i></div>
+       <span class="zo-tag l">${esc(labels[0] || 'A')}</span><span class="zo-tag r">${esc(labels[1] || 'B')}</span>`
+    : `<div class="zo-in"><img src="${srcs[0]}" draggable="false"></div>`;
+  const inners = $$('.zo-in', body);
+  const halfL = body.querySelector('.zo-half.l');
+  const halfR = body.querySelector('.zo-half.r');
+  const line = body.querySelector('.zo-line');
+  let s = 1, tx = 0, ty = 0, pos = 50, pan = null;
+  const apply = () => {
+    inners.forEach(el => { el.style.transform = `translate(${tx}px, ${ty}px) scale(${s})`; });
+    if (cmp) { halfL.style.clipPath = `inset(0 ${100 - pos}% 0 0)`; halfR.style.clipPath = `inset(0 0 0 ${pos}%)`; line.style.left = pos + '%'; }
+  };
+  apply();
+  const close = () => { z.hidden = true; document.removeEventListener('keydown', onk); };
+  function onk(e) { if (e.key === 'Escape') close(); }
+  document.addEventListener('keydown', onk);
+  z.querySelector('.zo-x').onclick = close;
+  body.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = body.getBoundingClientRect();
+    const mx = e.clientX - r.left - r.width / 2, my = e.clientY - r.top - r.height / 2;
+    const s2 = Math.min(24, Math.max(0.15, s * Math.pow(1.0016, -e.deltaY)));
+    tx = mx - (mx - tx) * (s2 / s); ty = my - (my - ty) * (s2 / s); s = s2;
+    apply();
+  }, { passive: false });
+  body.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.zo-x')) return;
+    if (cmp && (e.target.closest('.zo-line') || e.shiftKey)) {
+      const mv = (ev) => { const rc = body.getBoundingClientRect(); pos = Math.max(0, Math.min(100, (ev.clientX - rc.left) / rc.width * 100)); apply(); };
+      mv(e);
+      const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
+      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+      return;
+    }
+    pan = { x: e.clientX, y: e.clientY, tx, ty };
+  });
+  body.addEventListener('pointermove', (e) => { if (!pan) return; tx = pan.tx + e.clientX - pan.x; ty = pan.ty + e.clientY - pan.y; apply(); });
+  body.addEventListener('pointerup', () => { pan = null; });
+  body.addEventListener('dblclick', () => { s = 1; tx = ty = 0; pos = 50; apply(); });
+}
+
+/* ---------------- 健康状态 ---------------- */
+async function pollHealth() {
+  const pill = $('#statusPill');
+  try {
+    const h = await api('/api/health');
+    state.health = h;
+    const busy = h.queue && (h.queue.running > 0 || h.queue.pending > 0);
+    pill.className = 'status ' + (h.comfy ? (busy ? 'busy' : 'on') : 'off');
+    const qtxt = busy ? ` · 队列 ${h.queue.running + h.queue.pending}` : '';
+    $('.txt', pill).textContent = h.comfy ? (busy ? 'GPU 忙碌' + qtxt : 'GPU 就绪') : 'ComfyUI 离线';
+  } catch {
+    pill.className = 'status off'; $('.txt', pill).textContent = '服务不可达';
+  }
+}
+
+/* ---------------- 清显存 ---------------- */
+async function freeVram() {
+  const btn = $('#freeBtn'); if (btn.disabled) return;
+  btn.disabled = true; btn.textContent = '🧹 清理中…';
+  try { await api('/api/free', { method: 'POST' }); toast('显存已释放 🧹', 'ok'); }
+  catch (e) { toast('清理失败：' + e.message, 'err'); }
+  finally { btn.disabled = false; btn.textContent = '🧹 清显存'; }
+}
+
+/* ---------------- 显存收回（大模型让位后） ---------------- */
+async function vramChipRefresh() {
+  const el = $('#vramChip'); if (!el) return;
+  try {
+    const c = await api('/api/vram', { method: 'POST', body: JSON.stringify({ action: 'check' }) });
+    el.hidden = !(c.ok && c.strata && c.need_switch);
+  } catch { el.hidden = true; }
+}
+async function vramTake() {
+  const el = $('#vramChip'); if (!el || el.disabled) return;
+  el.disabled = true; el.textContent = '🧠 收回中…';
+  try {
+    const t = await api('/api/vram', { method: 'POST', body: JSON.stringify({ action: 'take' }) });
+    toast(t.ok ? '✅ 大模型已收回显存' : '收回失败：' + (t.error || t.code || ''), t.ok ? 'ok' : 'err');
+  } catch (e) { toast('收回失败：' + e.message, 'err'); }
+  finally { el.disabled = false; el.textContent = '🧠 收回显存'; vramChipRefresh(); }
+}
+
+/* ---------------- 启动 ---------------- */
+(async function boot() {
+  try { state.formW = parseInt(localStorage.getItem('studioFormW')) || 0; } catch { }
+  try { state.stageH = parseInt(localStorage.getItem('studioStageH')) || 0; } catch { }
+  try { state.stageW = parseInt(localStorage.getItem('studioStageW')) || 0; } catch { }
+  $('#freeBtn').addEventListener('click', freeVram);
+  $('#vramChip').addEventListener('click', vramTake);
+  vramChipRefresh(); setInterval(vramChipRefresh, 15000);
+  try {
+    const r = await api('/api/features');
+    state.features = r.features; state.cats = r.cats; state.samplers = r.samplers; state.schedulers = r.schedulers;
+  } catch (e) {
+    $('#main').innerHTML = '<div class="empty-tip"><span class="big">😵</span>加载功能失败：' + esc(e.message) + '</div>';
+    return;
+  }
+  try { const fv = await api('/api/favorites'); state.favorites = fv.favorites || []; } catch { state.favorites = []; }
+  navigate();
+  pollHealth();
+  setInterval(pollHealth, 9000);
+})();

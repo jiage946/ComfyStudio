@@ -1,0 +1,1568 @@
+/* ============================================================================
+ * Comfy Studio —— ComfyUI 功能广场 · 零依赖 Node 服务
+ * 静态前端 + ComfyUI API 代理 + 工作流构建器 + WebSocket 进度 + 历史记录
+ * ==========================================================================*/
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const crypto = require('crypto');
+
+const COMFY = (process.env.COMFY_URL || 'http://comfyui:8188').replace(/\/+$/, '');
+const STRATA = (process.env.STRATA_URL || '').replace(/\/+$/, '');
+const STRATA_KEY = process.env.STRATA_KEY || '';
+const PORT = Number(process.env.PORT || 3000);
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const PUB = path.join(__dirname, 'public');
+const CLIENT_ID = crypto.randomUUID();
+const HISTORY_FILE = path.join(DATA_DIR, 'history.json');
+const MAX_BODY = 80 * 1024 * 1024; // 80MB（base64 上传图）
+
+/* ------------------------------------------------------------------ utils */
+const now = () => new Date().toISOString();
+const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+
+async function req(url, opts = {}, timeoutMs = 30000) {
+  const res = await fetch(url, { ...opts, signal: AbortSignal.timeout(opts.timeout || timeoutMs) });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch { /* not json */ }
+  return { status: res.status, json, text, headers: res.headers };
+}
+const req2 = req;
+const comfyGet = (p, t) => req(COMFY + p, { method: 'GET' }, t || 20000);
+const comfyPost = (p, body, t) => req(COMFY + p, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+}, t || 30000);
+
+/* ============================================================ 功能配置（单一事实源） */
+const RATIOS_XL = [['1:1', 1024, 1024], ['16:9', 1536, 864], ['9:16', 864, 1536], ['4:3', 1152, 864], ['3:4', 864, 1152], ['3:2', 1248, 832], ['2:3', 832, 1248], ['21:9', 1568, 672], ['9:21', 672, 1568]];
+const RATIOS_15 = [['1:1', 512, 512], ['16:9', 768, 432], ['9:16', 432, 768], ['4:3', 640, 480], ['3:4', 480, 640], ['3:2', 648, 432], ['2:3', 432, 648]];
+const RATIOS_VID = [['16:9', 832, 480], ['9:16', 480, 832], ['1:1', 624, 624], ['4:3', 640, 480], ['3:4', 480, 640], ['21:9', 672, 288]];
+const RATIOS_SVD = [['16:9', 1024, 576], ['9:16', 576, 1024], ['1:1', 768, 768], ['1:1', 512, 512]];
+/* MiniMax H3 图像：面积基准 2048×2048，步长 32 */
+const RATIOS_H3 = [['1:1', 2048, 2048], ['4:3', 2304, 1728], ['3:4', 1728, 2304], ['16:9', 2720, 1536], ['9:16', 1536, 2720]];
+/* MiniMax H3 视频：默认 1344×768，步长 32 */
+const RATIOS_H3V = [['16:9', 1344, 768], ['9:16', 768, 1344], ['1:1', 1024, 1024], ['4:3', 1152, 864], ['3:4', 864, 1152]];
+const RATIOS_PORTRAIT = [['3:4', 960, 1280], ['1:1', 1024, 1024], ['4:3', 1280, 960], ['9:16', 768, 1344], ['16:9', 1344, 768]];
+const NEG_XL = 'lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, username, blurry';
+const NEG_15 = 'lowres, bad anatomy, bad hands, text, error, missing finger, extra digits, fewer digits, cropped, worst quality, low quality, low resolution, jpeg artifacts, signature, watermark, username, blurry';
+const NEG_VIDEO = '色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走';
+
+const SAMPLERS = ['euler', 'euler_ancestral', 'heun', 'dpmpp_2m', 'dpmpp_2m_sde', 'dpmpp_3m_sde', 'ddim', 'uni_pc', 'res_multistep'];
+const SCHEDULERS = ['simple', 'karras', 'normal', 'sgm_uniform', 'beta'];
+const FEATURES = [
+  {
+    id: 'cmp2', cat: 'util', kind: 'compare', icon: '⇄',
+    title: '图片对比', sub: 'A/B 滑动 · 放大看细节',
+    desc: '画布专用：把两张图连线或上传进来，拖动分割线对比细节，⛶ 全屏还能滚轮放大。',
+    tags: ['对比', 'A/B', '细节检查'],
+    defaults: {},
+    inputs: { image: 2 },
+    canvasOnly: true,
+  },
+  /* ---------------- 文生图 ---------------- */
+  {
+    id: 'sdxl-real', cat: 't2i', kind: 'sd', icon: '📷',
+    title: 'SDXL 写实摄影', sub: 'Juggernaut / XXMix 顶级写实大模型',
+    desc: '皮肤质感、光影景深、胶片氛围——人像与风光写实的旗舰选择。',
+    tags: ['6 个大模型', '风格 LoRA', '最高 1536px'],
+    models: [
+      { v: 'SDXL/juggernautXL_v9Rundiffusionphoto2.safetensors', label: 'Juggernaut XL v9 · 照片' },
+      { v: 'SDXL/xxmix9realisticsdxl_v10.safetensors', label: 'XXMix 9 Realistic v10' },
+      { v: 'SDXL/juggernautXL_v7Rundiffusion.safetensors', label: 'Juggernaut XL v7' },
+      { v: 'SDXL/sdxlUnstableDiffusers_v8HeavensWrathVAE.safetensors', label: 'Unstable Diffusers v8' },
+      { v: 'SDXL/RealitiesEdgeXLLCM_5.safetensors', label: 'Realities Edge XL · 快' },
+      { v: 'fullyREALTURBO_v10REALLYFAST.safetensors', label: 'Real Turbo · 极速' },
+    ],
+    loras: [
+      { v: 'SDXL/WildcardX-XL-Detail-Enhancer.safetensors', label: '细节增强 Detail Enhancer' },
+      { v: 'SDXL/MJ52.safetensors', label: 'Midjourney 风 MJ52' },
+      { v: 'SDXL/CLAYMATE_V2.03_.safetensors', label: '黏土风 CLAYMATE' },
+      { v: 'SDXL/DD-made-of-clay-XL-v2.safetensors', label: '黏土 Made of Clay' },
+    ],
+    ratios: RATIOS_XL,
+    defaults: { steps: 28, cfg: 5.5, sampler: 'dpmpp_2m', scheduler: 'karras', negative: NEG_XL },
+  },
+  {
+    id: 'sdxl-anime', cat: 't2i', kind: 'sd', icon: '🎨',
+    title: 'SDXL 动漫插画', sub: 'Pony / Illustrious 二次元全家桶',
+    desc: 'PonyDiffusion V6、Hassaku、waiNSFW 等知名二次元模型，一键切换画风。',
+    tags: ['7 个大模型', '风格 LoRA', '16:9 支持'],
+    models: [
+      { v: 'SDXL/ponyDiffusionV6XL_v6StartWithThisOne.safetensors', label: 'PonyDiffusion V6 XL' },
+      { v: 'SDXL/hassakuXLIllustrious_v22.safetensors', label: 'Hassaku XL Illustrious v22' },
+      { v: 'SDXL/waiNSFWIllustrious_v140.safetensors', label: 'waiNSFW Illustrious v140' },
+      { v: 'SDXL/ponyFaetality_v11.safetensors', label: 'Pony Faetality v11' },
+      { v: 'SDXL/starlightXLAnimated_v3.safetensors', label: 'Starlight XL Animated v3' },
+      { v: 'SDXL/leosamsHelloworldSDXL_helloworldSDXL30.safetensors', label: 'LeoSams HelloWorld 3.0' },
+      { v: 'SDXL/wildcardxXLFusion_fusionOG.safetensors', label: 'WildcardX Fusion OG' },
+    ],
+    loras: [
+      { v: 'SDXL/WildcardX-XL-Detail-Enhancer.safetensors', label: '细节增强' },
+      { v: 'SDXL/CLAYMATE_V2.03_.safetensors', label: '黏土风' },
+      { v: '2.5DCartoonV2.safetensors', label: '2.5D 卡通' },
+    ],
+    ratios: RATIOS_XL,
+    defaults: { steps: 28, cfg: 7, sampler: 'euler_ancestral', scheduler: 'normal', negative: 'score_6, score_5, score_4, lowres, bad anatomy, bad hands, text, error, missing fingers, worst quality, low quality, jpeg artifacts, signature, watermark, blurry' },
+  },
+  {
+    id: 'sd15', cat: 't2i', kind: 'sd', icon: '⚡',
+    title: 'SD1.5 经典极速', sub: 'Realistic Vision / MajicMix',
+    desc: '轻量老牌模型，出图飞快，显存友好，适合快速试梗与草图探索。',
+    tags: ['5 个大模型', '秒级出图', '512 桶'],
+    models: [
+      { v: 'SD1.5/realisticVisionV60B1_v60B1VAE.safetensors', label: 'Realistic Vision v6' },
+      { v: 'SD1.5/majicmixRealistic_v7.safetensors', label: 'MajicMix Realistic v7' },
+      { v: 'SD1.5/meinamix_v12Final.safetensors', label: 'MeinaMix v12 · 二次元' },
+      { v: 'SD1.5/awpainting_v14.safetensors', label: 'AWPainting v14 · 国风' },
+      { v: 'SD1.5/realisticVisionV51_v51VAE.safetensors', label: 'Realistic Vision v5.1' },
+    ],
+    loras: [
+      { v: 'add_detail.safetensors', label: '细节增强 add_detail' },
+      { v: 'FaceDetailerV1.safetensors', label: '面部细化 FaceDetailer' },
+    ],
+    ratios: RATIOS_15,
+    defaults: { steps: 24, cfg: 7, sampler: 'dpmpp_2m', scheduler: 'karras', negative: NEG_15 },
+  },
+  {
+    id: 'flux1', cat: 't2i', kind: 'flux', icon: '🌌',
+    title: 'FLUX.1 Dev 极致细节', sub: 'Black Forest Labs 旗舰',
+    desc: '结构、光影、文字渲染全面超越 SDXL，guidance 可调，细节狂魔。',
+    tags: ['guidance 可调', '4K 提示词', '质量天花板'],
+    models: [
+      { v: 'flux1-dev.safetensors', label: 'FLUX.1 Dev (fp16)' },
+      { v: 'flux1-dev-fp8.safetensors', label: 'FLUX.1 Dev (fp8 · 省显存)' },
+    ],
+    loras: [
+      { v: 'Flux/AWPortrait CN_2.0.safetensors', label: 'AWPortrait 亚洲人像' },
+      { v: 'Flux/IC-LoRA-portrait-photography.safetensors', label: '人像摄影' },
+      { v: 'Flux/Ghibli_rank128_bf16.safetensors', label: '吉卜力风' },
+      { v: 'Flux/Chinese_Ink_rank128_bf16.safetensors', label: '中国水墨' },
+      { v: 'Flux/Clay_Toy_rank128_bf16.safetensors', label: '黏土玩具' },
+      { v: 'Flux/Hyper-FLUX.1-dev-8steps-lora.safetensors', label: 'Hyper 8 步加速 (建议 8 步 CFG 1.6)' },
+      { v: 'Flux/alimama-FLUX.1-Turbo-Alpha.safetensors', label: 'Turbo 加速 (建议 8 步)' },
+    ],
+    ratios: RATIOS_XL,
+    defaults: { steps: 24, cfg: 1, guidance: 3.5, sampler: 'euler', scheduler: 'simple', negative: '' },
+    hasGuidance: true,
+  },
+  {
+    id: 'qwen-turbo', cat: 't2i', kind: 'qwen', icon: '🀄',
+    title: 'Qwen-Image 中文渲染', sub: '通义千图 2.1 Turbo · 8 步出图',
+    desc: '中文文字渲染最强模型，海报/表情包/流程图直出汉字，支持本机训练的人物 LoRA。',
+    tags: ['汉字直出', '8 步极速', '人物 LoRA'],
+    models: [
+      { v: 'qwen_image_2.1_int8_convrot.safetensors', label: 'Qwen-Image 2.1 Turbo (int8 · 推荐)', clip: 'qwen3vl_8b_int8_convrot.safetensors' },
+      { v: 'qwen_image_2.1_turbo_bf16.safetensors', label: 'Qwen-Image 2.1 Turbo (bf16 · 需空闲显卡)', clip: 'qwen3vl_8b_bf16.safetensors' },
+      { v: 'Qwen/qwen_image_fp8_e4m3fn.safetensors', label: 'Qwen-Image 1.x 基础版 (fp8)', clip: 'Qwen/qwen_2.5_vl_7b_fp8_scaled.safetensors', vae: 'qwen_image_vae.safetensors' },
+    ],
+    loras: [
+      { v: 'test/nazhua_20.safetensors', label: '🧒 哪吒 (本机训练)' },
+      { v: 'test/LYFGirl1_rank32_bf16.safetensors', label: 'LYF Girl (本机训练)' },
+      { v: 'test/EmbroideredBallGown2.safetensors', label: '刺绣礼服 (本机训练)' },
+      { v: 'test/MJC_Style1_rank32_bf16.safetensors', label: 'MJC 风格 (本机训练)' },
+      { v: 'test/X_Toy.safetensors', label: 'X-Toy (本机训练)' },
+      { v: 'test/blackDD1.safetensors', label: 'BlackDD (本机训练)' },
+      { v: 'Qwen/Samsung.safetensors', label: 'Samsung 产品风' },
+      { v: 'Qwen/Qwen-Image-Lightning-4steps-V1.0.safetensors', label: 'Lightning 4 步加速' },
+    ],
+    ratios: RATIOS_XL,
+    defaults: { steps: 8, cfg: 1, shift: 3.1, sampler: 'euler', scheduler: 'simple', negative: '' },
+    hasShift: true,
+  },
+  {
+    id: 'sd35', cat: 't2i', kind: 'sd', latent: 'sd3', icon: '🧊',
+    title: 'SD3.5 Large', sub: 'Stable Diffusion 3.5 旗舰',
+    desc: 'MMDiT 架构三代目，构图理解与多主题一致性出色，文字渲染也不俗。',
+    tags: ['官方旗舰', 'sgm_uniform', '构图强'],
+    models: [
+      { v: 'SD3.5/sd3.5_large.safetensors', label: 'SD3.5 Large (fp16)' },
+      { v: 'SD3.5/sd3.5_medium_incl_clips_t5xxlfp8scaled.safetensors', label: 'SD3.5 Medium (含CLIP)' },
+      { v: 'SD3/sd3_medium_incl_clips_t5xxlfp8.safetensors', label: 'SD3 Medium (含CLIP)' },
+    ],
+    ratios: RATIOS_XL,
+    defaults: { steps: 28, cfg: 4.5, sampler: 'euler', scheduler: 'sgm_uniform', negative: 'lowres, bad anatomy, bad hands, watermark, worst quality, low quality, blurry' },
+  },
+  {
+    id: 'z-image', cat: 't2i', kind: 'zimage', icon: '🚀',
+    title: 'Z-Image Turbo 极速', sub: '8 步出图 · 新晋速度之王',
+    desc: '阿里 Z-Image Turbo：8 步 CFG1 直出，质感接近 FLUX，速度快到离谱。',
+    tags: ['8 步极速', '电影质感', '轻量高效'],
+    models: [{ v: 'z_image_turbo_bf16.safetensors', label: 'Z-Image Turbo (bf16)' }],
+    loras: [],
+    ratios: RATIOS_XL,
+    defaults: { steps: 8, cfg: 1, shift: 3, sampler: 'res_multistep', scheduler: 'simple', negative: '' },
+    hasShift: true,
+  },
+  {
+    id: 'lumina2', cat: 't2i', kind: 'sd', latent: 'sd3', samplingShift: 6, icon: '💡',
+    title: 'Lumina Image 2.0', sub: '字节开源 · 中文语义强',
+    desc: 'Lumina 2 统一多模态模型，中文指令理解与排版能力优秀，海报 UI 皆宜。',
+    tags: ['中文语义', 'res_multistep', '排版强'],
+    models: [{ v: 'Lumina_Image_2.0/lumina_2.safetensors', label: 'Lumina Image 2.0' }],
+    ratios: RATIOS_XL,
+    defaults: { steps: 25, cfg: 4, sampler: 'res_multistep', scheduler: 'simple', negative: '' },
+  },
+  {
+    id: 'controlnet', cat: 't2i', kind: 'controlnet', icon: '🎯',
+    title: 'ControlNet 精准控制', sub: 'FLUX Krea + Union Pro 2.0',
+    desc: '上传参考图提取姿势/线稿/深度图，按图精准构图生成全新画面。',
+    tags: ['姿势控制', '线稿上色', '深度构图'],
+    models: [
+      { v: 'Flux/Krea/flux1-krea-dev_fp8_scaled.safetensors', label: 'FLUX.1 Krea Dev (fp8) · 艺术质感' },
+      { v: 'Flux/Krea/flux1-krea-dev.safetensors', label: 'FLUX.1 Krea Dev (fp16) · 最高质量' },
+      { v: 'flux1-dev.safetensors', label: 'FLUX.1 Dev (fp16)' },
+    ],
+    controls: [
+      { v: 'openpose', label: '🕺 人物姿势 (OpenPose)' },
+      { v: 'canny', label: '✏️ 边缘线稿 (Canny)' },
+      { v: 'depth', label: '🏔️ 深度空间 (Depth)' },
+      { v: 'lineart', label: '🎨 专业线稿 (Lineart)' },
+    ],
+    ratios: RATIOS_XL,
+    defaults: { steps: 25, cfg: 1, guidance: 3.5, sampler: 'euler', scheduler: 'simple', negative: '', strength: 0.8, ctrlEnd: 0.6 },
+    inputs: { image: 1 },
+    promptPlaceholder: '描述你想要的画面（构图将遵循参考图），例如：赛博朋克街头的女孩，霓虹灯，电影光',
+  },
+  {
+    id: 'h3-image', cat: 't2i', kind: 'h3Image', icon: '🌠',
+    title: 'MiniMax H3 文生图', sub: '原生 6 步 · 2K 高细节',
+    desc: 'MiniMax H3 图像模型 int8 量化本地推理。6 步极速出图，文字渲染、图表与复杂排版能力极强。',
+    tags: ['6 步极速', '2K 直出', '排版怪兽'],
+    models: [{ v: 'minimax_h3_image_pruned_int8_convrot.safetensors', label: 'H3 Image int8-convrot' }],
+    ratios: RATIOS_H3,
+    defaults: { steps: 6, cfg: 1, sampler: 'euler', scheduler: 'simple' },
+  },
+  {
+    id: 'portrait', cat: 't2i', kind: 'portrait', icon: '👤',
+    title: '肖像大师', sub: 'Portrait Master 捏脸 · SDXL',
+    desc: '可视化"捏脸"出写实人像：镜头、性别、年龄、表情、发型发色、灯光全参数调节，40+ 细节自动编排成提示词。',
+    tags: ['捏脸', '写实人像', '灯光控制'],
+    models: [
+      { v: 'SDXL/xxmix9realisticsdxl_v10.safetensors', label: 'xxmix9 Realistic（摄影感）' },
+      { v: 'SDXL/hassakuXLIllustrious_v22.safetensors', label: 'Hassaku XL 插画风' },
+    ],
+    ratios: RATIOS_PORTRAIT,
+    defaults: { steps: 20, cfg: 8 },
+    promptPlaceholder: '额外描述（服装、背景、氛围…），中英文皆可，留空也可出图',
+    pControls: {
+      shots: ['肖像', '头像', '肩部以上肖像', '半身像', '全身像 Full-length portrait', '特写', '脸部肖像'],
+      exprs: ['-', '开心', '愉快', '恋爱中', '害羞', '骄傲', '平静', '冷静', '严肃', '惊讶', '困惑', '放松', '满足', '兴奋', '伤心', '生气', '害怕', '厌恶'],
+      lights: ['摄影棚灯光', '柔和环境光', '自然阳光', '逆光剪影', '边缘光', '烛光', '霓虹灯', '舞台灯光', '黄金时刻光线', '蓝色时刻光线', '月光', '白炽灯光', '天窗光', '柔光箱照明', '聚光灯', '-'],
+      hairs: ['长波波头', '波波头', '层次剪裁', '直剪', '法式波波头', '波浪波波头', '精灵短发', '长精灵', '莫霍克发型', '中分马尾', '法式辫', '-'],
+      hairColors: ['黑色', '棕色', '金色', '红色', '赤褐色', '栗色', '灰色', '白色', '-'],
+    },
+  },
+  /* ---------------- 图像编辑 ---------------- */  {
+    id: 'bgcut', cat: 'edit', kind: 'bgcut', icon: '✂️',
+    title: '一键抠图', sub: 'BiRefNet 发丝级抠图',
+    desc: '上传照片自动去除背景，输出透明 PNG。发丝、边缘细节也能抠得干干净净。',
+    tags: ['透明通道', '发丝级', '秒出'],
+    models: [{ v: 'birefnet.safetensors', label: 'BiRefNet' }],
+    defaults: {}, inputs: { image: 1 },
+  },
+  {
+    id: 'qwen-edit', cat: 'edit', kind: 'qwenEdit', icon: '🪄',
+    title: 'Qwen 智能编辑', sub: '一句话 P 图 · 支持多参考图',
+    desc: '上传照片 + 自然语言修改指令：换背景、换装、移除物体、风格迁移；最多再加 2 张参考图注入人脸/服装/元素。',
+    tags: ['指令编辑', '3 图参考', '4 步加速'],
+    models: [{ v: 'qwen_image_edit_2509_fp8_e4m3fn.safetensors', label: 'Qwen-Image-Edit 2509' }],
+    quickLora: 'Qwen-Image-Edit-2509-Lightning-4steps-V1.0-bf16.safetensors',
+    defaults: { steps: 20, cfg: 2.5, sampler: 'euler', scheduler: 'simple', negative: '' },
+    inputs: { image: 3 },
+    inputLabels: ['主图（编辑对象）', '参考图 2（可选）', '参考图 3（可选）'],
+    optionalImages: true,
+    promptPlaceholder: '例如：把猫换成哈士奇 / 让她穿上参考图中的红色旗袍，保持人脸不变',
+  },
+  {
+    id: 'tryon', cat: 'edit', kind: 'tryon', icon: '👗',
+    title: '虚拟试穿', sub: 'Qwen-Edit 试衣 LoRA',
+    desc: '上传人物照片 + 服装平铺图，AI 自动换装并保持姿势、面部与背景不变。',
+    tags: ['双图输入', '保持人脸', '电商级'],
+    models: [{ v: 'qwen_image_edit_2509_fp8_e4m3fn.safetensors', label: 'Qwen-Image-Edit 2509' }],
+    loras: [{ v: 'Qwen-Image-Edit/clothes_tryon_qwen-edit-lora.safetensors', label: '试衣 LoRA' }],
+    defaults: { steps: 20, cfg: 4, sampler: 'euler', scheduler: 'simple', negative: '', loraStrength: 1 },
+    inputs: { image: 2 },
+    inputLabels: ['人物照片（全身最佳）', '服装图片（平铺/白底）'],
+    promptPlaceholder: '可留空自动使用：让图1人物穿上图2的衣服；也可补充如：裙子长一点',
+  },
+  {
+    id: 'outpaint', cat: 'edit', kind: 'outpaint', icon: '🖼️',
+    title: 'AI 扩图', sub: 'FLUX Fill 向外扩展画面',
+    desc: '上传照片，向四周智能延展画布，补全画面之外的合理内容。',
+    tags: ['无损原图', '边缘融合', '比例自定义'],
+    models: [
+      { v: 'flux1-fill-dev.safetensors', label: 'FLUX.1 Fill Dev (fp16)' },
+      { v: 'Flux-Fill/flux1-fill-fp8_v10.safetensors', label: 'FLUX.1 Fill (fp8)' },
+    ],
+    expand: [25, 50, 100],
+    defaults: { steps: 20, sampler: 'euler', scheduler: 'normal', guidance: 30, negative: '' },
+    inputs: { image: 1 },
+    promptPlaceholder: '描述扩展区域的内容，例如：延伸出海滩的热带棕榈树和蔚蓝海面（留空自动补全）',
+  },
+  {
+    id: 'flux-fill', cat: 'edit', kind: 'fluxFill', icon: '🖌️',
+    title: 'FLUX 局部重绘', sub: '涂抹蒙版 · 精准替换',
+    desc: '上传照片后用画笔涂抹要修改的区域，输入新内容描述，FLUX Fill 精准重绘该区域。',
+    tags: ['涂抹蒙版', '像素级定位', '扩图可用'],
+    models: [
+      { v: 'flux1-fill-dev.safetensors', label: 'FLUX.1 Fill Dev (fp16)' },
+      { v: 'Flux-Fill/flux1-fill-fp8_v10.safetensors', label: 'FLUX.1 Fill (fp8 · 省显存)' },
+    ],
+    defaults: { steps: 20, cfg: 1, guidance: 30, sampler: 'euler', scheduler: 'normal', negative: '' },
+    inputs: { image: 1, mask: true },
+    promptPlaceholder: '描述涂抹区域要变成什么，例如：一只戴墨镜的柯基犬',
+  },
+  /* ---------------- 高清放大 ---------------- */
+  {
+    id: 'upscale', cat: 'upscale', kind: 'upscale', icon: '🔍',
+    title: 'AI 超分放大', sub: 'Real-ESRGAN / UltraSharp',
+    desc: '上传低清图，2x / 4x 超分辨率重建，照片、动漫、去噪各有所长。',
+    tags: ['最高 4x', '5 种模型', '动漫专用'],
+    models: [
+      { v: 'RealESRGAN_x4plus.safetensors', label: 'Real-ESRGAN x4plus · 通用' },
+      { v: '4x-UltraSharp.pth', label: '4x-UltraSharp · 锐利' },
+      { v: 'ESRGAN_4x.pth', label: 'ESRGAN 4x · 经典' },
+      { v: 'RealESRGAN_x4plus_anime_6B.pth', label: 'Real-ESRGAN Anime · 二次元' },
+      { v: '4x-ClearRealityV1.pth', label: 'ClearReality 4x · 真实感' },
+      { v: '1xDeJPG_OmniSR.pth', label: 'DeJPG 1x · 去压缩噪点' },
+    ],
+    scales: [2, 4],
+    defaults: { scale: 2 },
+    inputs: { image: 1 },
+  },
+  {
+    id: 'seedvr2', cat: 'upscale', kind: 'seedvr2', icon: '✨',
+    title: 'SeedVR2 扩散超清', sub: '7B 扩散重绘 · 画质天花板',
+    desc: '字节 SeedVR2：不是简单放大，而是扩散模型重新"脑补"细节，老图修复质变。',
+    tags: ['扩散超分', '细节重建', '2K/4K'],
+    models: [
+      { v: 'seedvr2_7b_int8_convrot.safetensors', label: 'SeedVR2 7B int8 · 最强' },
+      { v: 'seedvr2_3b_int8_convrot.safetensors', label: 'SeedVR2 3B int8 · 更快' },
+    ],
+    defaults: {},
+    inputs: { image: 1 },
+  },
+  /* ---------------- 视频生成 ---------------- */
+  {
+    id: 'wan-t2v', cat: 'video', kind: 'wanT2V', icon: '🎬',
+    title: 'Wan2.2 文生视频', sub: 'Rapid AIO · 6 步生成',
+    desc: '文字描述生成 2-5 秒动态视频，Rapid 加速版在 4090 上几分钟出片。',
+    tags: ['16fps', '最高 81 帧', '中文友好'],
+    models: [
+      { v: 'Wan2.2/wan2.2-t2v-rapid-aio-v10.safetensors', label: 'Wan2.2 T2V Rapid AIO v10' },
+      { v: 'Wan2.2/wan2.2-rapid-mega-aio-v1.safetensors', label: 'Wan2.2 Rapid MEGA AIO v1' },
+    ],
+    ratios: RATIOS_VID,
+    frames: [33, 49, 81],
+    fpsOptions: [16, 24],
+    defaults: { steps: 6, cfg: 1, sampler: 'euler', scheduler: 'simple', negative: NEG_VIDEO, frames: 49, fps: 16 },
+    promptPlaceholder: '例如：一只金毛犬在夕阳下的沙滩上奔跑，海浪拍打，慢动作，电影感',
+  },
+  {
+    id: 'wan-i2v', cat: 'video', kind: 'wanI2V', icon: '🎞️',
+    title: 'Wan2.2 图生视频', sub: '让照片动起来',
+    desc: '上传一张图作为首帧，描述运动方式，生成流畅的动态视频。',
+    tags: ['首帧控制', '运动描述', '4090 加速'],
+    models: [{ v: 'Wan2.2/wan2.2-i2v-rapid-aio-v10.safetensors', label: 'Wan2.2 I2V Rapid AIO v10' }],
+    ratios: RATIOS_VID,
+    frames: [33, 49, 81],
+    fpsOptions: [16, 24],
+    defaults: { steps: 6, cfg: 1, sampler: 'euler', scheduler: 'simple', negative: NEG_VIDEO, frames: 49, fps: 16 },
+    inputs: { image: 1 },
+    promptPlaceholder: '描述画面如何运动，例如：镜头缓慢推进，人物微笑眨眼，头发被风吹动',
+  },
+  {
+    id: 'flf2v', cat: 'video', kind: 'flf2v', icon: '🏁',
+    title: '首尾帧视频', sub: 'Wan FLF2V · 两张图之间生成运动',
+    desc: '上传起始帧和结束帧，AI 生成两者之间的平滑过渡动画，转场神器。',
+    tags: ['双图控制', '平滑过渡', '720P 模型'],
+    models: [{ v: 'Wan2.1/flf2v/Wan2_1-FLF2V-14B-720P_fp8_e4m3fn.safetensors', label: 'Wan2.1 FLF2V 14B 720P' }],
+    ratios: RATIOS_VID,
+    frames: [33, 49, 81],
+    fpsOptions: [16, 24],
+    defaults: { steps: 30, cfg: 5, sampler: 'euler', scheduler: 'simple', negative: NEG_VIDEO, frames: 49, fps: 16 },
+    inputs: { image: 2 },
+    inputLabels: ['起始帧', '结束帧'],
+    promptPlaceholder: '描述从第一帧到最后一帧的运动过程，例如：镜头缓慢下移，云朵飘动',
+  },
+  {
+    id: 'svd', cat: 'video', kind: 'svd', icon: '🌀',
+    title: 'SVD 动感小视频', sub: 'Stable Video Diffusion · 10 秒出片',
+    desc: '上传一张图，生成 2-4 秒微动镜头（轻微运镜/呼吸感），速度极快适合玩票。',
+    tags: ['极速', '运镜幅度可调', '25 帧'],
+    models: [{ v: 'SVD/svd_xt.safetensors', label: 'SVD-XT (25帧)' }],
+    ratios: RATIOS_SVD,
+    motion: true,
+    defaults: { steps: 25, cfg: 2.5, sampler: 'dpmpp_2m', scheduler: 'karras', videoFrames: 20, motionBucket: 100 },
+    inputs: { image: 1 },
+    promptPlaceholder: 'SVD 不读文本，可留空（用 motion_bucket 控制幅度）',
+  },
+  {
+    id: 'vsr', cat: 'video', kind: 'vsr', icon: '📺',
+    title: '视频超分放大', sub: 'RelayVSR · 逐帧重建 2x/4x',
+    desc: '上传短视频（MP4），RelayVSR 扩散模型逐帧超分重建，糊片秒变高清。',
+    tags: ['视频超分', '2x/4x', '逐帧重建'],
+    models: [
+      { v: 'relayvsr_x4_int8_convrot.safetensors', label: 'RelayVSR x4 · 4 倍放大' },
+      { v: 'relayvsr_x2_lightx2v_int8_convrot.safetensors', label: 'RelayVSR x2 Light · 2 倍更快' },
+    ],
+    defaults: {},
+    inputs: { video: 1 },
+  },
+  {
+    id: 'h3-video', cat: 'video', kind: 'h3Video', icon: '🎥',
+    title: 'H3 视频 · 带音效', sub: 'MiniMax H3 首尾帧生视频',
+    desc: '首帧 + 尾帧生成带音频的流畅视频：环境声、配乐随画面自动生成。支持文字动画——提示词里直接写台词和时间轴（如 [0s-2s] 标题浮现）。',
+    tags: ['音画同出', '首尾帧', '8 步 Turbo'],
+    models: [{ v: 'minimax_h3_fl2va_pruned_int8_convrot.safetensors', label: 'H3 FL2VA int8' }],
+    ratios: RATIOS_H3V,
+    inputs: { image: 2 },
+    inputLabels: ['首帧图片', '尾帧图片（可选）'],
+    optionalImages: true,
+    seconds: [5, 8, 10, 12, 15],
+    turbo: true,
+    defaults: { seconds: 5 },
+    promptPlaceholder: '描述画面运动与声音。要生成文字动画时直接写出内容与时间轴，例如：\n[0s-1s] 标题 "HELLO" 带 RGB 分离浮现\nAudio: lo-fi 鼓机与柔和贝斯',
+  },
+  {
+    id: 'h3-t2v', cat: 'video', kind: 'h3T2V', icon: '📽️',
+    title: 'MiniMax H3 文生视频', sub: '文字直出 · 音画同出',
+    desc: '纯文字生成带音效的视频：环境声、配乐随画面一同生成，无需任何图片。8 步 Turbo 快速出片，提示词里可写台词与时间轴。',
+    tags: ['免图片', '音画同出', '8 步 Turbo'],
+    models: [{ v: 'minimax_h3_fl2va_pruned_int8_convrot.safetensors', label: 'H3 FL2VA int8' }],
+    ratios: RATIOS_H3V,
+    seconds: [5, 8, 10, 12, 15],
+    turbo: true,
+    defaults: { seconds: 5 },
+    promptPlaceholder: '描述画面与声音，例如：雨夜霓虹街道，一只机械猫跃上围墙回头凝视，远处电车驶过\nAudio: 雨声 + 合成器低音',
+  },
+  {
+    id: 'h3-refv', cat: 'video', kind: 'h3RefV', icon: '🪄',
+    title: 'MiniMax H3 参考生视频', sub: '多图参考 · 角色一致',
+    desc: '上传 1~6 张参考图（人物 / 动物 / 场景 / 道具），模型锁定其长相与细节，按提示词编导演出，视频音效一次生成。提示词里用「图1」「图2」称呼参考图。',
+    tags: ['角色一致性', '多图参考', '4 步 Turbo'],
+    models: [{ v: 'minimax_h3_ref2va_pruned_int8_convrot.safetensors', label: 'H3 REF2VA int8' }],
+    ratios: RATIOS_H3V,
+    inputs: { image: 9, audio: 3 },
+    inputLabels: ['参考图 1（必传）', '参考图 2', '参考图 3', '参考图 4', '参考图 5', '参考图 6', '参考图 7', '参考图 8', '参考图 9'],
+    audioLabels: ['参考音色 1 · 克隆声线（可选）', '参考音色 2（可选）', '参考音色 3（可选）'],
+    optionalImages: true,
+    refModes: true,
+    seconds: [5, 8, 10, 12, 15],
+    turbo: true,
+    defaults: { seconds: 5 },
+    promptPlaceholder: '例如：图1 的女孩穿着图2 的外套走在黄昏的天台上，风吹起头发，她回头对镜头微笑，手持跟拍\nAudio: 晚风环境音，轻吉他',
+  },
+  /* ---------------- 智能识别 ---------------- */
+  {
+    id: 'describe', cat: 'vision', kind: 'describe', icon: '👁️',
+    title: 'AI 看图说话', sub: 'Qwen 视觉大模型 · 中文详述',
+    desc: '上传任意图片，本地 Qwen3.5-9B 视觉大模型输出流畅的中文画面描述（也可切 Florence-2 快速英文）。可直接当文生图提示词用。',
+    tags: ['中文描述', '视觉大模型', '本地推理'],
+    models: [{ v: 'CogFlorence-2.1-Large', label: 'CogFlorence 2.1 Large' }],
+    defaults: { task: 'zh_vision' },
+    inputs: { image: 1 },
+  },
+  {
+    id: 'tagger', cat: 'vision', kind: 'tagger', icon: '🏷️',
+    title: '提示词反推', sub: 'WD14 · 二次元标签提取',
+    desc: '把任意图片反推成 SD 可用标签串（1girl, looking at viewer…），一键复制去生图。首次使用需联网下载标签模型。',
+    tags: ['标签串输出', '一键复制', '炼丹必备'],
+    models: [{ v: 'wd-convnext-tagger-v3', label: 'WD14 ConvNext v3' }],
+    defaults: { threshold: 0.35 },
+    inputs: { image: 1 },
+  },
+  /* ---------------- 音乐 · 音频 ---------------- */
+  {
+    id: 'music', cat: 'audio', kind: 'music', icon: '🎵',
+    title: 'AI 写歌', sub: 'MiniMax Music 3 · 本地生成',
+    desc: '风格描述 + 歌词，生成完整歌曲（人声 + 伴奏），支持 [verse] [chorus] [bridge] 段落标记，最长 6 分钟。',
+    tags: ['人声歌曲', '作词即唱', '6 分钟'],
+    models: [{ v: 'minimax_music3_dit_fp16.safetensors', label: 'Music 3 DiT fp16' }],
+    durations: [30, 60, 90, 120, 180, 240, 300, 360],
+    lyrics: true,
+    promptLabel: '风格描述（caption）',
+    promptPlaceholder: '描述曲风 / 乐器 / 氛围 / 人声，如：mandopop, emotional female vocal, piano ballad, 70 bpm…（歌词写到下面歌词框）',
+    defaults: { duration: 60 },
+  },
+  /* ---------------- 3D ---------------- */
+  {
+    id: 'hunyuan3d', cat: '3d', kind: 'hunyuan3d', icon: '🧊',
+    title: '单图变 3D 模型', sub: '混元 Hunyuan3D 3.1',
+    desc: '上传一张角色/物体图，生成带贴图的 3D 模型（GLB/OBJ），可直接进游戏引擎或 3D 打印预览。',
+    tags: ['GLB 导出', 'PBR 贴图', '游戏资产'],
+    models: [{ v: '3.1', label: 'Hunyuan3D 3.1' }, { v: '3.0', label: 'Hunyuan3D 3.0' }],
+    defaults: { faceCount: 300000, pbr: true },
+    inputs: { image: 1 },
+  },
+];
+
+const CATS = [
+  { id: 't2i', name: '文生图', icon: '✨' },
+  { id: 'edit', name: '图像编辑', icon: '🪄' },
+  { id: 'upscale', name: '高清放大', icon: '🔍' },
+  { id: 'video', name: '视频生成', icon: '🎬' },
+  { id: 'audio', name: '音乐 · 音频', icon: '🎵' },
+  { id: 'vision', name: '智能识别', icon: '📝' },
+  { id: '3d', name: '3D 生成', icon: '🧊' },
+];
+const featById = Object.fromEntries(FEATURES.map(f => [f.id, f]));
+
+/* ============================================================ 工作流构建器（API 格式） */
+function seedIn(params) {
+  const fixed = params.seedFixed === true && Number.isFinite(+params.seed);
+  return { seed: fixed ? (+params.seed >>> 0) : Math.floor(Math.random() * 2 ** 52) };
+}
+
+const BUILD = {
+  /* SD1.5 / SDXL checkpoint 系 */
+  sd(f, p) {
+    const nodes = {
+      '1': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: p.model || f.models[0].v } },
+    };
+    let modelRef = ['1', 0], clipRef = ['1', 1];
+    if (f.samplingShift) {
+      nodes['10'] = { class_type: 'ModelSamplingAuraFlow', inputs: { model: ['1', 0], shift: f.samplingShift } };
+      modelRef = ['10', 0];
+    }
+    if (p.lora) {
+      nodes['9'] = { class_type: 'LoraLoader', inputs: { lora_name: p.lora, strength_model: p.loraStrength ?? 0.8, strength_clip: p.loraStrength ?? 0.8, model: modelRef, clip: clipRef } };
+      modelRef = ['9', 0]; clipRef = ['9', 1];
+    }
+    nodes['2'] = { class_type: 'CLIPTextEncode', inputs: { text: p.prompt || '', clip: clipRef } };
+    nodes['3'] = { class_type: 'CLIPTextEncode', inputs: { text: p.negative ?? f.defaults.negative, clip: clipRef } };
+    nodes['4'] = f.latent === 'sd3'
+      ? { class_type: 'EmptySD3LatentImage', inputs: { width: p.w, height: p.h, batch_size: p.batch || 1 } }
+      : { class_type: 'EmptyLatentImage', inputs: { width: p.w, height: p.h, batch_size: p.batch || 1 } };
+    nodes['5'] = { class_type: 'KSampler', inputs: { ...seedIn(p), steps: p.steps, cfg: p.cfg, sampler_name: p.sampler, scheduler: p.scheduler, denoise: 1, model: modelRef, positive: ['2', 0], negative: ['3', 0], latent_image: ['4', 0] } };
+    nodes['6'] = { class_type: 'VAEDecode', inputs: { samples: ['5', 0], vae: ['1', 2] } };
+    nodes['7'] = { class_type: 'SaveImage', inputs: { images: ['6', 0], filename_prefix: `studio/${f.id}` } };
+    return nodes;
+  },
+
+  /* FLUX.1 dev / fill 系（DualCLIP + guidance） */
+  flux(f, p) {
+    const nodes = {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: p.model || f.models[0].v, weight_dtype: 'default' } },
+      '2': { class_type: 'DualCLIPLoader', inputs: { clip_name1: 'clip_l.safetensors', clip_name2: 't5xxl_fp8_e4m3fn.safetensors', type: 'flux', device: 'default' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'ae.safetensors' } },
+    };
+    let modelRef = ['1', 0];
+    if (p.lora) {
+      nodes['9'] = { class_type: 'LoraLoaderModelOnly', inputs: { lora_name: p.lora, strength_model: p.loraStrength ?? 1, model: ['1', 0] } };
+      modelRef = ['9', 0];
+    }
+    nodes['4'] = { class_type: 'CLIPTextEncode', inputs: { text: p.prompt || '', clip: ['2', 0] } };
+    nodes['5'] = { class_type: 'FluxGuidance', inputs: { conditioning: ['4', 0], guidance: p.guidance ?? 3.5 } };
+    nodes['6'] = { class_type: 'CLIPTextEncode', inputs: { text: p.negative || '', clip: ['2', 0] } };
+    nodes['7'] = { class_type: 'EmptySD3LatentImage', inputs: { width: p.w, height: p.h, batch_size: p.batch || 1 } };
+    nodes['8'] = { class_type: 'KSampler', inputs: { ...seedIn(p), steps: p.steps, cfg: p.cfg ?? 1, sampler_name: p.sampler, scheduler: p.scheduler, denoise: 1, model: modelRef, positive: ['5', 0], negative: ['6', 0], latent_image: ['7', 0] } };
+    nodes['10'] = { class_type: 'VAEDecode', inputs: { samples: ['8', 0], vae: ['3', 0] } };
+    nodes['11'] = { class_type: 'SaveImage', inputs: { images: ['10', 0], filename_prefix: `studio/${f.id}` } };
+    return nodes;
+  },
+
+  /* Qwen-Image 文生图（2.1 用 qwen3vl_8b 编码器，1.x 用 qwen_2.5_vl，按模型配对） */
+  qwen(f, p) {
+    const m = f.models.find(x => x.v === p.model) || f.models[0];
+    const nodes = {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: p.model || f.models[0].v, weight_dtype: 'default' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: m.clip || 'Qwen/qwen_2.5_vl_7b_fp8_scaled.safetensors', type: 'qwen_image', device: 'default' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: m.vae || 'qwen_image_2.1_vae_bf16.safetensors' } },
+      '4': { class_type: 'ModelSamplingAuraFlow', inputs: { model: ['1', 0], shift: p.shift ?? 3.1 } },
+    };
+    let modelRef = ['4', 0], clipRef = ['2', 0];
+    if (p.lora) {
+      nodes['9'] = { class_type: 'LoraLoader', inputs: { lora_name: p.lora, strength_model: p.loraStrength ?? 0.9, strength_clip: p.loraStrength ?? 0.9, model: ['4', 0], clip: ['2', 0] } };
+      modelRef = ['9', 0]; clipRef = ['9', 1];
+    }
+    nodes['5'] = { class_type: 'CLIPTextEncode', inputs: { text: p.prompt || '', clip: clipRef } };
+    nodes['6'] = { class_type: 'CLIPTextEncode', inputs: { text: p.negative || '', clip: clipRef } };
+    nodes['7'] = { class_type: 'EmptySD3LatentImage', inputs: { width: p.w, height: p.h, batch_size: p.batch || 1 } };
+    nodes['8'] = { class_type: 'KSampler', inputs: { ...seedIn(p), steps: p.steps, cfg: p.cfg ?? 1, sampler_name: p.sampler, scheduler: p.scheduler, denoise: 1, model: modelRef, positive: ['5', 0], negative: ['6', 0], latent_image: ['7', 0] } };
+    nodes['10'] = { class_type: 'VAEDecode', inputs: { samples: ['8', 0], vae: ['3', 0] } };
+    nodes['11'] = { class_type: 'SaveImage', inputs: { images: ['10', 0], filename_prefix: `studio/${f.id}` } };
+    return nodes;
+  },
+
+  /* Qwen-Image-Edit 2509：指令编辑（支持 2-3 图参考） */
+  qwenEdit(f, p, up) {
+    if (!up.image) throw httpErr(400, '请先上传一张图片');
+    const refInputs = { clip: ['2', 0], prompt: p.prompt || '', vae: ['3', 0], image1: ['4', 0] };
+    const nodes = {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: f.models[0].v, weight_dtype: 'default' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'Qwen/qwen_2.5_vl_7b_fp8_scaled.safetensors', type: 'qwen_image', device: 'default' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'qwen_image_vae.safetensors' } },
+      '4': { class_type: 'LoadImage', inputs: { image: up.image } },
+    };
+    if (up.image2) { nodes['14'] = { class_type: 'LoadImage', inputs: { image: up.image2 } }; refInputs.image2 = ['14', 0]; }
+    if (up.image3) { nodes['15'] = { class_type: 'LoadImage', inputs: { image: up.image3 } }; refInputs.image3 = ['15', 0]; }
+    nodes['5'] = { class_type: 'TextEncodeQwenImageEditPlus', inputs: refInputs };
+    nodes['6'] = { class_type: 'TextEncodeQwenImageEditPlus', inputs: { clip: ['2', 0], prompt: p.negative || '' } };
+    nodes['7'] = { class_type: 'VAEEncode', inputs: { pixels: ['4', 0], vae: ['3', 0] } };
+    nodes['8'] = { class_type: 'ModelSamplingAuraFlow', inputs: { model: ['1', 0], shift: 3 } };
+    let modelRef = ['8', 0];
+    if (p.quick) { // Lightning 4 步加速 LoRA
+      nodes['12'] = { class_type: 'LoraLoaderModelOnly', inputs: { lora_name: f.quickLora, strength_model: 1, model: modelRef } };
+      modelRef = ['12', 0];
+    }
+    nodes['9'] = { class_type: 'KSampler', inputs: { ...seedIn(p), steps: p.quick ? (p.steps > 8 ? 4 : p.steps) : p.steps, cfg: p.quick ? 1 : p.cfg, sampler_name: 'euler', scheduler: 'simple', denoise: 1, model: modelRef, positive: ['5', 0], negative: ['6', 0], latent_image: ['7', 0] } };
+    nodes['10'] = { class_type: 'VAEDecode', inputs: { samples: ['9', 0], vae: ['3', 0] } };
+    nodes['11'] = { class_type: 'SaveImage', inputs: { images: ['10', 0], filename_prefix: `studio/${f.id}` } };
+    return nodes;
+  },
+
+  /* FLUX Fill：蒙版局部重绘（官方参数 guidance=30, cfg=1, euler/normal） */
+  fluxFill(f, p, up) {
+    if (!up.image) throw httpErr(400, '请先上传一张图片');
+    if (!up.mask) throw httpErr(400, '请先涂抹需要重绘的区域');
+    const nodes = {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: p.model || f.models[0].v, weight_dtype: 'default' } },
+      '2': { class_type: 'DualCLIPLoader', inputs: { clip_name1: 'clip_l.safetensors', clip_name2: 't5xxl_fp8_e4m3fn.safetensors', type: 'flux', device: 'default' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'ae.safetensors' } },
+      '4': { class_type: 'LoadImage', inputs: { image: up.image } },
+      '13': { class_type: 'LoadImage', inputs: { image: up.mask } },
+      '5': { class_type: 'CLIPTextEncode', inputs: { text: p.prompt || '', clip: ['2', 0] } },
+      '6': { class_type: 'FluxGuidance', inputs: { conditioning: ['5', 0], guidance: p.guidance ?? 30 } },
+      '7': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['5', 0] } },
+      '8': { class_type: 'InpaintModelConditioning', inputs: { positive: ['6', 0], negative: ['7', 0], vae: ['3', 0], pixels: ['4', 0], mask: ['13', 1], noise_mask: true } },
+      '9': { class_type: 'VAEEncode', inputs: { pixels: ['4', 0], vae: ['3', 0] } },
+      '10': { class_type: 'KSampler', inputs: { ...seedIn(p), steps: p.steps, cfg: 1, sampler_name: 'euler', scheduler: 'normal', denoise: 1, model: ['1', 0], positive: ['8', 0], negative: ['8', 1], latent_image: ['9', 0] } },
+      '11': { class_type: 'VAEDecode', inputs: { samples: ['10', 0], vae: ['3', 0] } },
+      '12': { class_type: 'SaveImage', inputs: { images: ['11', 0], filename_prefix: `studio/${f.id}` } },
+    };
+    return nodes;
+  },
+
+  /* 超分放大 */
+  upscale(f, p, up) {
+    if (!up.image) throw httpErr(400, '请先上传一张图片');
+    const s = p.scale || 2;
+    const outW = p.outW || Math.round((p.srcW || 1024) * s / 2) * 2;
+    const outH = p.outH || Math.round((p.srcH || 1024) * s / 2) * 2;
+    const nodes = {
+      '1': { class_type: 'LoadImage', inputs: { image: up.image } },
+      '2': { class_type: 'UpscaleModelLoader', inputs: { model_name: p.model || f.models[0].v } },
+      '3': { class_type: 'ImageUpscaleWithModel', inputs: { upscale_model: ['2', 0], image: ['1', 0] } },
+      '4': { class_type: 'ImageScale', inputs: { image: ['3', 0], upscale_method: 'lanczos', width: outW, height: outH, crop: 'disabled' } },
+      '5': { class_type: 'SaveImage', inputs: { images: ['4', 0], filename_prefix: `studio/${f.id}` } },
+    };
+    return nodes;
+  },
+
+  /* Wan2.2 文生视频（Rapid AIO 单模型） */
+  wanT2V(f, p) {
+    const nodes = {
+      '1': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: p.model || f.models[0].v } },
+      '2': { class_type: 'CLIPTextEncode', inputs: { text: p.prompt || '', clip: ['1', 1] } },
+      '3': { class_type: 'CLIPTextEncode', inputs: { text: p.negative ?? f.defaults.negative, clip: ['1', 1] } },
+      '4': { class_type: 'EmptyHunyuanLatentVideo', inputs: { width: p.w || 832, height: p.h || 480, length: p.frames || 49, batch_size: 1 } },
+      '5': { class_type: 'KSampler', inputs: { ...seedIn(p), steps: p.steps || 6, cfg: p.cfg ?? 1, sampler_name: p.sampler || 'euler', scheduler: p.scheduler || 'simple', denoise: 1, model: ['1', 0], positive: ['2', 0], negative: ['3', 0], latent_image: ['4', 0] } },
+      '6': { class_type: 'VAEDecode', inputs: { samples: ['5', 0], vae: ['1', 2] } },
+      '7': { class_type: 'CreateVideo', inputs: { images: ['6', 0], fps: p.fps || 16 } },
+      '8': { class_type: 'SaveVideo', inputs: { video: ['7', 0], filename_prefix: `studio/${f.id}`, format: 'auto' } },
+    };
+    return nodes;
+  },
+
+  /* Wan2.2 图生视频 */
+  wanI2V(f, p, up) {
+    if (!up.image) throw httpErr(400, '请先上传一张图片作为首帧');
+    const nodes = {
+      '1': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: p.model || f.models[0].v } },
+      '2': { class_type: 'CLIPTextEncode', inputs: { text: p.prompt || '', clip: ['1', 1] } },
+      '3': { class_type: 'CLIPTextEncode', inputs: { text: p.negative ?? f.defaults.negative, clip: ['1', 1] } },
+      '4': { class_type: 'LoadImage', inputs: { image: up.image } },
+      '5': { class_type: 'WanImageToVideo', inputs: { positive: ['2', 0], negative: ['3', 0], vae: ['1', 2], width: p.w || 832, height: p.h || 480, length: p.frames || 49, batch_size: 1, start_image: ['4', 0] } },
+      '6': { class_type: 'KSampler', inputs: { ...seedIn(p), steps: p.steps || 6, cfg: p.cfg ?? 1, sampler_name: 'euler', scheduler: 'simple', denoise: 1, model: ['1', 0], positive: ['5', 0], negative: ['5', 1], latent_image: ['5', 2] } },
+      '7': { class_type: 'VAEDecode', inputs: { samples: ['6', 0], vae: ['1', 2] } },
+      '8': { class_type: 'CreateVideo', inputs: { images: ['7', 0], fps: p.fps || 16 } },
+      '9': { class_type: 'SaveVideo', inputs: { video: ['8', 0], filename_prefix: `studio/${f.id}`, format: 'auto' } },
+    };
+    return nodes;
+  },
+
+  /* MiniMax H3 文生图（原生 6 步 turbo，2048² 面积基准，latent 由条件节点直出） */
+  h3Image(f, p, up) {
+    return {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: p.model || 'minimax_h3_image_pruned_int8_convrot.safetensors', weight_dtype: 'default' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen3vl_32b_minimax_h3_int8_convrot.safetensors', type: 'minimax', device: 'default' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'minimax_h3_image_vae_fp16.safetensors' } },
+      '5': { class_type: 'MiniMaxH3ImageConditioning', inputs: { clip: ['2', 0], prompt: p.prompt || '', width: p.w || 2048, height: p.h || 2048, vae: ['3', 0] } },
+      '6': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['5', 0] } },
+      '7': { class_type: 'KSampler', inputs: { ...seedIn(p), steps: p.steps || 6, cfg: p.cfg ?? 1, sampler_name: p.sampler || 'euler', scheduler: p.scheduler || 'simple', denoise: 1, model: ['1', 0], positive: ['5', 0], negative: ['6', 0], latent_image: ['5', 1] } },
+      '8': { class_type: 'VAEDecode', inputs: { samples: ['7', 0], vae: ['3', 0] } },
+      '9': { class_type: 'SaveImage', inputs: { images: ['8', 0], filename_prefix: `studio/${f.id}` } },
+    };
+  },
+
+  /* 肖像大师 Portrait Master：捏脸参数 → 正/负提示词串 → SDXL */
+  portrait(f, p, up) {
+    const pm = (k, d) => p[k] ?? d;
+    return {
+      '1': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: p.model || 'SDXL/xxmix9realisticsdxl_v10.safetensors' } },
+      '2': { class_type: 'PortraitMaster_中文版', inputs: {
+        '镜头类型': pm('shot', '肖像'), '镜头权重': 1.45, '性别': pm('gender', '女性'), '年龄': Math.min(90, Math.max(18, +pm('age', 25) || 25)),
+        '国籍_1': '中国人', '国籍_2': '-', '国籍混合': 0.5, '体型': '正常', '体型权重': 0.88, '姿势': '-',
+        '眼睛颜色': '棕色', '面部表情': pm('expr', '-'), '面部表情权重': 1.6, '脸型': '椭圆形', '脸型权重': 0.78, '面部对称性': 0.2,
+        '发型': pm('hair', '-'), '头发颜色': pm('hairColor', '-'), '头发蓬松度': 0.67, '胡子': '-',
+        '皮肤细节': 0.53, '皮肤毛孔': 0.36, '酒窝': 0.44, '皱纹': 0, '雀斑': 0, '痣': 0, '皮肤瑕疵': 0, '痘痘': 0, '小麦色肤色': 0.2,
+        '眼睛细节': 1.16, '虹膜细节': 1.17, '圆形虹膜': 1.2, '圆形瞳孔': 1.16,
+        '灯光类型': pm('light', '摄影棚灯光'), '灯光方向': '从左侧', '灯光权重': 1.17, '提高照片真实感': 'enable',
+        '起始提示词': p.prompt || '', '补充提示词': '', '结束提示词': '', '负面提示词': p.negative || '',
+      } },
+      '3': { class_type: 'CLIPTextEncode', inputs: { clip: ['1', 1], text: ['2', 0] } },
+      '4': { class_type: 'CLIPTextEncode', inputs: { clip: ['1', 1], text: ['2', 1] } },
+      '5': { class_type: 'EmptyLatentImage', inputs: { width: p.w || 1024, height: p.h || 1024, batch_size: p.batch || 1 } },
+      '6': { class_type: 'KSampler', inputs: { ...seedIn(p), steps: p.steps || 20, cfg: p.cfg ?? 8, sampler_name: 'euler', scheduler: 'normal', denoise: 1, model: ['1', 0], positive: ['3', 0], negative: ['4', 0], latent_image: ['5', 0] } },
+      '7': { class_type: 'VAEDecode', inputs: { samples: ['6', 0], vae: ['1', 2] } },
+      '8': { class_type: 'SaveImage', inputs: { images: ['7', 0], filename_prefix: `studio/${f.id}` } },
+    };
+  },
+
+  /* MiniMax H3 首尾帧生视频（带音频轨；帧数对齐 17k+5 网格 @24fps） */
+  h3Video(f, p, up) {
+    if (!up.image) throw httpErr(400, '请上传首帧图片');
+    const sec = Math.min(15, Math.max(5, Math.round(+p.seconds || 5)));
+    const x = Math.max(5, Math.round(sec * 24));
+    const length = x + ((5 - (x % 17)) + 17) % 17;
+    const turbo = p.turbo !== false;
+    const wf = {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: p.model || 'minimax_h3_fl2va_pruned_int8_convrot.safetensors', weight_dtype: 'default' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', type: 'minimax', device: 'default' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'minimax_h3_video_vae_int8_convrot.safetensors' } },
+      '4': { class_type: 'VAELoader', inputs: { vae_name: 'minimax_h3_audio_vae_fp32.safetensors' } },
+      '5': { class_type: 'LoadImage', inputs: { image: up.image } },
+      '7': { class_type: 'MiniMaxH3ImageToVideo', inputs: { clip: ['2', 0], vae: ['3', 0], prompt: p.prompt || '', width: p.w || 1344, height: p.h || 768, length, first_frame: ['5', 0] } },
+      '8': { class_type: 'BasicGuider', inputs: { model: ['1', 0], conditioning: ['7', 0] } },
+      '9': { class_type: 'KSamplerSelect', inputs: { sampler_name: 'res_multistep' } },
+      '10': { class_type: 'BasicScheduler', inputs: { model: ['1', 0], scheduler: 'simple', steps: turbo ? 8 : 20, denoise: 1 } },
+      '11': { class_type: 'RandomNoise', inputs: { noise_seed: seedIn(p).seed } },
+      '12': { class_type: 'SamplerCustomAdvanced', inputs: { noise: ['11', 0], guider: ['8', 0], sampler: ['9', 0], sigmas: ['10', 0], latent_image: ['7', 1] } },
+      '13': { class_type: 'VAEDecode', inputs: { samples: ['12', 0], vae: ['3', 0] } },
+      '14': { class_type: 'VAEDecodeAudio', inputs: { samples: ['12', 0], vae: ['4', 0] } },
+      '15': { class_type: 'CreateVideo', inputs: { images: ['13', 0], fps: 24, audio: ['14', 0] } },
+      '16': { class_type: 'SaveVideo', inputs: { video: ['15', 0], filename_prefix: `studio/${f.id}`, format: 'auto' } },
+    };
+    if (turbo) {
+      wf['17'] = { class_type: 'LoraLoaderModelOnly', inputs: { model: ['1', 0], lora_name: 'minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors', strength_model: 1 } };
+      wf['8'].inputs.model = ['17', 0];
+      wf['10'].inputs.model = ['17', 0];
+    }
+    if (up.image2) {
+      wf['6'] = { class_type: 'LoadImage', inputs: { image: up.image2 } };
+      wf['7'].inputs.last_frame = ['6', 0];
+    }
+    return wf;
+  },
+
+  /* MiniMax H3 文生视频：FL2V 子图去掉首帧即纯文生视频（模型原生支持） */
+  h3T2V(f, p) {
+    const sec = Math.min(15, Math.max(5, Math.round(+p.seconds || 5)));
+    const x = Math.max(5, Math.round(sec * 24));
+    const length = x + ((5 - (x % 17)) + 17) % 17;
+    const turbo = p.turbo !== false;
+    const wf = {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: p.model || 'minimax_h3_fl2va_pruned_int8_convrot.safetensors', weight_dtype: 'default' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', type: 'minimax', device: 'default' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'minimax_h3_video_vae_int8_convrot.safetensors' } },
+      '4': { class_type: 'VAELoader', inputs: { vae_name: 'minimax_h3_audio_vae_fp32.safetensors' } },
+      '7': { class_type: 'MiniMaxH3ImageToVideo', inputs: { clip: ['2', 0], vae: ['3', 0], prompt: p.prompt || '', width: p.w || 1344, height: p.h || 768, length } },
+      '8': { class_type: 'BasicGuider', inputs: { model: ['1', 0], conditioning: ['7', 0] } },
+      '9': { class_type: 'KSamplerSelect', inputs: { sampler_name: 'res_multistep' } },
+      '10': { class_type: 'BasicScheduler', inputs: { model: ['1', 0], scheduler: 'simple', steps: turbo ? 8 : 20, denoise: 1 } },
+      '11': { class_type: 'RandomNoise', inputs: { noise_seed: seedIn(p).seed } },
+      '12': { class_type: 'SamplerCustomAdvanced', inputs: { noise: ['11', 0], guider: ['8', 0], sampler: ['9', 0], sigmas: ['10', 0], latent_image: ['7', 1] } },
+      '13': { class_type: 'VAEDecode', inputs: { samples: ['12', 0], vae: ['3', 0] } },
+      '14': { class_type: 'VAEDecodeAudio', inputs: { samples: ['12', 0], vae: ['4', 0] } },
+      '15': { class_type: 'CreateVideo', inputs: { images: ['13', 0], fps: 24, audio: ['14', 0] } },
+      '16': { class_type: 'SaveVideo', inputs: { video: ['15', 0], filename_prefix: `studio/${f.id}`, format: 'auto' } },
+    };
+    if (turbo) {
+      wf['17'] = { class_type: 'LoraLoaderModelOnly', inputs: { model: ['1', 0], lora_name: 'minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors', strength_model: 1 } };
+      wf['8'].inputs.model = ['17', 0];
+      wf['10'].inputs.model = ['17', 0];
+    }
+    return wf;
+  },
+
+  /* MiniMax H3 参考生视频：多图 autogrow 容器锁定角色/物体一致性 + 参考音色克隆，音画同出 */
+  h3RefV(f, p, up) {
+    const imgs = [];
+    for (let i = 1; i <= 9; i++) { const v = i === 1 ? up.image : up['image' + i]; if (v) imgs.push(v); }
+    if (!imgs.length) throw httpErr(400, '请至少上传一张参考图');
+    const auds = ['audio', 'audio2', 'audio3'].map(k => up[k]).filter(Boolean);
+    const sec = Math.min(15, Math.max(5, Math.round(+p.seconds || 5)));
+    const x = Math.max(5, Math.round(sec * 24));
+    const length = x + ((5 - (x % 17)) + 17) % 17;
+    const turbo = p.turbo !== false;
+    const refImages = {};
+    const refAudios = {};
+    const wf = {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: p.model || 'minimax_h3_ref2va_pruned_int8_convrot.safetensors', weight_dtype: 'default' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', type: 'minimax', device: 'default' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'minimax_h3_video_vae_int8_convrot.safetensors' } },
+      '4': { class_type: 'VAELoader', inputs: { vae_name: 'minimax_h3_audio_vae_fp32.safetensors' } },
+      '50': { class_type: 'MiniMaxH3ReferenceToVideo', inputs: {
+        clip: ['2', 0], vae: ['3', 0], audio_vae: ['4', 0],
+        ref_images: refImages, ref_audios: refAudios,
+        prompt: p.prompt || '', width: p.w || 1344, height: p.h || 768, length,
+        ref_image_size: p.refSize === 'max' ? 'max' : 'match',
+      } },
+      '51': { class_type: 'BasicGuider', inputs: { model: ['1', 0], conditioning: ['50', 0] } },
+      '52': { class_type: 'KSamplerSelect', inputs: { sampler_name: 'res_multistep' } },
+      '53': { class_type: 'BasicScheduler', inputs: { model: ['1', 0], scheduler: 'simple', steps: turbo ? 4 : 20, denoise: 1 } },
+      '54': { class_type: 'RandomNoise', inputs: { noise_seed: seedIn(p).seed } },
+      '55': { class_type: 'SamplerCustomAdvanced', inputs: { noise: ['54', 0], guider: ['51', 0], sampler: ['52', 0], sigmas: ['53', 0], latent_image: ['50', 1] } },
+      '56': { class_type: 'VAEDecode', inputs: { samples: ['55', 0], vae: ['3', 0] } },
+      '57': { class_type: 'VAEDecodeAudio', inputs: { samples: ['55', 0], vae: ['4', 0] } },
+      '58': { class_type: 'CreateVideo', inputs: { images: ['56', 0], fps: 24, audio: ['57', 0] } },
+      '59': { class_type: 'SaveVideo', inputs: { video: ['58', 0], filename_prefix: `studio/${f.id}`, format: 'auto' } },
+    };
+    imgs.forEach((name, i) => {
+      wf[String(5 + i)] = { class_type: 'LoadImage', inputs: { image: name } };
+      refImages['ref_image_' + i] = [String(5 + i), 0];
+    });
+    auds.forEach((name, i) => {
+      wf[String(40 + i)] = { class_type: 'LoadAudio', inputs: { audio: name } };
+      refAudios['ref_audio_' + i] = [String(40 + i), 0];
+    });
+    if (turbo) {
+      wf['60'] = { class_type: 'LoraLoaderModelOnly', inputs: { model: ['1', 0], lora_name: 'minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors', strength_model: 1 } };
+      wf['51'].inputs.model = ['60', 0];
+      wf['53'].inputs.model = ['60', 0];
+    }
+    return wf;
+  },
+
+  /* MiniMax Music 3 文生音乐（latent 时长取编码器的 seconds 输出） */
+  music(f, p, up) {
+    const caption = (p.prompt || '').trim(), lyrics = (p.lyrics || '').trim();
+    if (!caption && !lyrics) throw httpErr(400, '请至少填写风格描述或歌词');
+    const s = seedIn(p).seed;
+    return {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: p.model || 'minimax_music3_dit_fp16.safetensors', weight_dtype: 'default' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'minimax_music3_text_encoder_pruned_int8_convrot.safetensors', type: 'minimax', device: 'default' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'minimax_music3_dav.safetensors' } },
+      '4': { class_type: 'MiniMaxMusic3TextEncode', inputs: { clip: ['2', 0], caption, lyrics, seed: s, max_duration: Math.min(360, Math.max(5, +p.duration || 60)), cfg_scale: 1.5, top_k: 50 } },
+      '5': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['4', 0] } },
+      '6': { class_type: 'EmptyMiniMaxMusic3LatentAudio', inputs: { seconds: ['4', 1], batch_size: 1 } },
+      '7': { class_type: 'KSampler', inputs: { seed: s, steps: 30, cfg: 1.7, sampler_name: 'euler', scheduler: 'simple', denoise: 1, model: ['1', 0], positive: ['4', 0], negative: ['5', 0], latent_image: ['6', 0] } },
+      '8': { class_type: 'VAEDecodeAudio', inputs: { samples: ['7', 0], vae: ['3', 0] } },
+      '9': { class_type: 'SaveAudio', inputs: { audio: ['8', 0], filename_prefix: `studio/${f.id}` } },
+    };
+  },
+
+  /* 一键抠图 BiRefNet（RemoveBackground 输出的是「白=背景」蒙版，需 InvertMask 反转后合成透明通道） */
+  bgcut(f, p, up) {
+    if (!up.image) throw httpErr(400, '请先上传图片');
+    return {
+      '1': { class_type: 'LoadImage', inputs: { image: up.image } },
+      '2': { class_type: 'LoadBackgroundRemovalModel', inputs: { bg_removal_name: 'birefnet.safetensors' } },
+      '3': { class_type: 'RemoveBackground', inputs: { bg_removal_model: ['2', 0], image: ['1', 0] } },
+      '6': { class_type: 'InvertMask', inputs: { mask: ['3', 0] } },
+      '4': { class_type: 'JoinImageWithAlpha', inputs: { image: ['1', 0], alpha: ['6', 0] } },
+      '5': { class_type: 'SaveImage', inputs: { images: ['4', 0], filename_prefix: `studio/${f.id}` } },
+    };
+  },
+
+  /* AI 扩图：ImagePadForOutpaintTargetSize + FLUX Fill */
+  outpaint(f, p, up) {
+    if (!up.image) throw httpErr(400, '请先上传图片');
+    const pct = p.expand || 50;
+    const srcW = p.srcW || 1024, srcH = p.srcH || 1024;
+    const tw = Math.round(srcW * (1 + pct / 100) / 8) * 8;
+    const th = Math.round(srcH * (1 + pct / 100) / 8) * 8;
+    return {
+      '1': { class_type: 'LoadImage', inputs: { image: up.image } },
+      '2': { class_type: 'ImagePadForOutpaintTargetSize', inputs: { image: ['1', 0], target_width: tw, target_height: th, feathering: 40, upscale_method: 'lanczos' } },
+      '3': { class_type: 'UNETLoader', inputs: { unet_name: p.model || f.models[0].v, weight_dtype: 'default' } },
+      '4': { class_type: 'DualCLIPLoader', inputs: { clip_name1: 'clip_l.safetensors', clip_name2: 't5xxl_fp8_e4m3fn.safetensors', type: 'flux', device: 'default' } },
+      '5': { class_type: 'VAELoader', inputs: { vae_name: 'ae.safetensors' } },
+      '6': { class_type: 'CLIPTextEncode', inputs: { text: p.prompt || 'seamless extension of the scene, natural continuation, high quality', clip: ['4', 0] } },
+      '7': { class_type: 'FluxGuidance', inputs: { conditioning: ['6', 0], guidance: p.guidance ?? 30 } },
+      '8': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['6', 0] } },
+      '9': { class_type: 'InpaintModelConditioning', inputs: { positive: ['7', 0], negative: ['8', 0], vae: ['5', 0], pixels: ['2', 0], mask: ['2', 1], noise_mask: true } },
+      '10': { class_type: 'VAEEncode', inputs: { pixels: ['2', 0], vae: ['5', 0] } },
+      '11': { class_type: 'KSampler', inputs: { ...seedIn(p), steps: p.steps || 20, cfg: 1, sampler_name: 'euler', scheduler: 'normal', denoise: 1, model: ['3', 0], positive: ['9', 0], negative: ['9', 1], latent_image: ['10', 0] } },
+      '12': { class_type: 'VAEDecode', inputs: { samples: ['11', 0], vae: ['5', 0] } },
+      '13': { class_type: 'SaveImage', inputs: { images: ['12', 0], filename_prefix: `studio/${f.id}` } },
+    };
+  },
+
+  /* 虚拟试穿：Qwen-Edit + tryon LoRA + 双图 */
+  tryon(f, p, up) {
+    if (!up.image) throw httpErr(400, '请上传人物照片');
+    if (!up.image2) throw httpErr(400, '请上传服装图片');
+    const nodes = {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: f.models[0].v, weight_dtype: 'default' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'Qwen/qwen_2.5_vl_7b_fp8_scaled.safetensors', type: 'qwen_image', device: 'default' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'qwen_image_vae.safetensors' } },
+      '4': { class_type: 'LoadImage', inputs: { image: up.image } },
+      '13': { class_type: 'LoadImage', inputs: { image: up.image2 } },
+      '5': { class_type: 'TextEncodeQwenImageEditPlus', inputs: { clip: ['2', 0], prompt: p.prompt || '让图1中的人物穿上图2展示的衣服，保持人物的姿势、面部特征和背景完全不变，衣服自然贴合，真实光影', vae: ['3', 0], image1: ['4', 0], image2: ['13', 0] } },
+      '6': { class_type: 'TextEncodeQwenImageEditPlus', inputs: { clip: ['2', 0], prompt: p.negative || '' } },
+      '7': { class_type: 'VAEEncode', inputs: { pixels: ['4', 0], vae: ['3', 0] } },
+      '8': { class_type: 'ModelSamplingAuraFlow', inputs: { model: ['1', 0], shift: 3 } },
+      '12': { class_type: 'LoraLoaderModelOnly', inputs: { model: ['8', 0], lora_name: f.loras[0].v, strength_model: p.loraStrength ?? 1 } },
+      '9': { class_type: 'KSampler', inputs: { ...seedIn(p), steps: p.steps || 20, cfg: p.cfg ?? 4, sampler_name: 'euler', scheduler: 'simple', denoise: 1, model: ['12', 0], positive: ['5', 0], negative: ['6', 0], latent_image: ['7', 0] } },
+      '10': { class_type: 'VAEDecode', inputs: { samples: ['9', 0], vae: ['3', 0] } },
+      '11': { class_type: 'SaveImage', inputs: { images: ['10', 0], filename_prefix: `studio/${f.id}` } },
+    };
+    return nodes;
+  },
+
+  /* SVD 图生视频 */
+  svd(f, p, up) {
+    if (!up.image) throw httpErr(400, '请先上传图片');
+    return {
+      '1': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: p.model || 'SVD/svd_xt.safetensors' } },
+      '2': { class_type: 'LoadImage', inputs: { image: up.image } },
+      '8': { class_type: 'CLIPVisionLoader', inputs: { clip_name: 'CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors' } },
+      '3': { class_type: 'SVD_img2vid_Conditioning', inputs: { clip_vision: ['8', 0], init_image: ['2', 0], vae: ['1', 2], width: p.w || 1024, height: p.h || 576, video_frames: p.videoFrames || 20, motion_bucket_id: p.motionBucket ?? 100, fps: 6, augmentation_level: 0 } },
+      '4': { class_type: 'KSampler', inputs: { ...seedIn(p), steps: p.steps || 25, cfg: p.cfg ?? 2.5, sampler_name: p.sampler || 'dpmpp_2m', scheduler: p.scheduler || 'karras', denoise: 1, model: ['1', 0], positive: ['3', 0], negative: ['3', 1], latent_image: ['3', 2] } },
+      '5': { class_type: 'VAEDecode', inputs: { samples: ['4', 0], vae: ['1', 2] } },
+      '6': { class_type: 'CreateVideo', inputs: { images: ['5', 0], fps: 6 } },
+      '7': { class_type: 'SaveVideo', inputs: { video: ['6', 0], filename_prefix: `studio/${f.id}`, format: 'auto' } },
+    };
+  },
+
+  /* Wan 首尾帧视频 */
+  flf2v(f, p, up) {
+    if (!up.image) throw httpErr(400, '请上传起始帧');
+    if (!up.image2) throw httpErr(400, '请上传结束帧');
+    return {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: f.models[0].v, weight_dtype: 'default' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'umt5_xxl_fp8_e4m3fn_scaled.safetensors', type: 'wan', device: 'default' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'wan_2.1_vae.safetensors' } },
+      '4': { class_type: 'CLIPTextEncode', inputs: { text: p.prompt || '', clip: ['2', 0] } },
+      '5': { class_type: 'CLIPTextEncode', inputs: { text: p.negative ?? f.defaults.negative, clip: ['2', 0] } },
+      '6': { class_type: 'LoadImage', inputs: { image: up.image } },
+      '7': { class_type: 'LoadImage', inputs: { image: up.image2 } },
+      '8': { class_type: 'WanFirstLastFrameToVideo', inputs: { positive: ['4', 0], negative: ['5', 0], vae: ['3', 0], width: p.w || 832, height: p.h || 480, length: p.frames || 49, batch_size: 1, start_image: ['6', 0], end_image: ['7', 0] } },
+      '9': { class_type: 'KSampler', inputs: { ...seedIn(p), steps: p.steps || 30, cfg: p.cfg ?? 5, sampler_name: 'euler', scheduler: 'simple', denoise: 1, model: ['1', 0], positive: ['8', 0], negative: ['8', 1], latent_image: ['8', 2] } },
+      '10': { class_type: 'VAEDecode', inputs: { samples: ['9', 0], vae: ['3', 0] } },
+      '11': { class_type: 'CreateVideo', inputs: { images: ['10', 0], fps: p.fps || 16 } },
+      '12': { class_type: 'SaveVideo', inputs: { video: ['11', 0], filename_prefix: `studio/${f.id}`, format: 'auto' } },
+    };
+  },
+
+  /* 图生文：Florence-2 */
+  describe(f, p, up) {
+    if (!up.image) throw httpErr(400, '请先上传图片');
+    const task = p.task || 'zh_vision';
+    if (task === 'zh_vision') {
+      // Goohaitools 反推模式：图像 + 空用户提示词 → 输出语言锁定中文的流畅段落描述
+      p.model = 'Qwen3.5-9B-VL (GGUF)';
+      return {
+        '1': { class_type: 'LoadImage', inputs: { image: up.image } },
+        '2': { class_type: 'QwenImagePromptOptimizer', inputs: {
+          '用户提示词': '',
+          '文生图模型': p.llm || 'Qwen3.5-9B-Q4_K_M.gguf',
+          '图生图模型': p.llm || 'Qwen3.5-9B-Q4_K_M.gguf',
+          '视觉模型': p.mmproj || 'mmproj-BF16.gguf',
+          '输出语言': '中文',
+          '透明背景': false,
+          '种子值': seedIn(p).seed % 4294967295,
+          '种子模式': '固定',
+          '卸载模型': '自动',
+          '图像_01': ['1', 0],
+        } },
+        '3': { class_type: 'ShowText|pysssss', inputs: { text: ['2', 0] } },
+      };
+    }
+    return {
+      '1': { class_type: 'LoadImage', inputs: { image: up.image } },
+      '2': { class_type: 'Florence2ModelLoader', inputs: { model: p.model || 'CogFlorence-2.1-Large', precision: 'fp16' } },
+      '3': { class_type: 'Florence2Run', inputs: { image: ['1', 0], florence2_model: ['2', 0], text_input: '', task, fill_mask: false, keep_model_loaded: true } },
+      '4': { class_type: 'ShowText|pysssss', inputs: { text: ['3', 2] } },
+    };
+  },
+
+  /* 提示词反推：WD14 */
+  tagger(f, p, up) {
+    if (!up.image) throw httpErr(400, '请先上传图片');
+    return {
+      '1': { class_type: 'LoadImage', inputs: { image: up.image } },
+      '2': { class_type: 'WD14Tagger|pysssss', inputs: { image: ['1', 0], model: p.model || 'wd-convnext-tagger-v3', threshold: p.threshold ?? 0.35, character_threshold: 0.45, replace_underscore: true, trailing_comma: false, exclude_tags: 'bad anatomy, bad hands, error' } },
+    };
+  },
+
+  /* 单图生 3D：Hunyuan3D */
+  hunyuan3d(f, p, up) {
+    if (!up.image) throw httpErr(400, '请先上传图片');
+    return {
+      '1': { class_type: 'LoadImage', inputs: { image: up.image } },
+      '2': { class_type: 'TencentImageToModelNode', inputs: { model: p.model || '3.1', image: ['1', 0], face_count: p.faceCount || 300000, generate_type: 'Normal', pbr: p.pbr !== false, seed: seedIn(p).seed % 2147483647 } },
+      '3': { class_type: 'SaveGLB', inputs: { mesh: ['2', 1], filename_prefix: `studio/3d/${f.id}` } },
+      '4': { class_type: 'SaveImage', inputs: { images: ['2', 3], filename_prefix: 'studio/3d_tex' } },
+    };
+  },
+
+  /* Z-Image Turbo 极速文生图 */
+  zimage(f, p) {
+    const nodes = {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: p.model || 'z_image_turbo_bf16.safetensors', weight_dtype: 'default' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen_3_4b.safetensors', type: 'lumina2', device: 'default' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'ae.safetensors' } },
+      '4': { class_type: 'ModelSamplingAuraFlow', inputs: { model: ['1', 0], shift: p.shift ?? 3 } },
+      '5': { class_type: 'CLIPTextEncode', inputs: { text: p.prompt || '', clip: ['2', 0] } },
+      '6': { class_type: 'CLIPTextEncode', inputs: { text: p.negative || '', clip: ['2', 0] } },
+      '7': { class_type: 'EmptySD3LatentImage', inputs: { width: p.w, height: p.h, batch_size: p.batch || 1 } },
+      '8': { class_type: 'KSampler', inputs: { ...seedIn(p), steps: p.steps || 8, cfg: p.cfg ?? 1, sampler_name: p.sampler || 'res_multistep', scheduler: 'simple', denoise: 1, model: ['4', 0], positive: ['5', 0], negative: ['6', 0], latent_image: ['7', 0] } },
+      '10': { class_type: 'VAEDecode', inputs: { samples: ['8', 0], vae: ['3', 0] } },
+      '11': { class_type: 'SaveImage', inputs: { images: ['10', 0], filename_prefix: `studio/${f.id}` } },
+    };
+    return nodes;
+  },
+
+  /* ControlNet：FLUX Krea + Union Pro 2.0 + 预处理器 */
+  controlnet(f, p, up) {
+    if (!up.image) throw httpErr(400, '请上传控制参考图');
+    const CTLS = {
+      openpose: { node: 'OpenposePreprocessor', extra: { detect_hand: 'enable', detect_body: 'enable', detect_face: 'disable', resolution: 1024 } },
+      canny: { node: 'CannyEdgePreprocessor', extra: { low_threshold: 50, high_threshold: 150, resolution: 1024 } },
+      depth: { node: 'DepthAnythingV2Preprocessor', extra: { ckpt_name: 'depth_anything_v2_vitl.pth', resolution: 1024 } },
+      lineart: { node: 'LineartStandardPreprocessor', extra: { resolution: 1024 } },
+    };
+    const ctl = CTLS[p.controlType] || CTLS.openpose;
+    return {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: p.model || f.models[0].v, weight_dtype: 'default' } },
+      '2': { class_type: 'DualCLIPLoader', inputs: { clip_name1: 'clip_l.safetensors', clip_name2: 't5xxl_fp8_e4m3fn.safetensors', type: 'flux', device: 'default' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'ae.safetensors' } },
+      '4': { class_type: 'LoadImage', inputs: { image: up.image } },
+      '5': { class_type: ctl.node, inputs: { image: ['4', 0], ...ctl.extra } },
+      '6': { class_type: 'ControlNetLoader', inputs: { control_net_name: 'Flux/FLUX.1-dev-ControlNet-Union-Pro-2.0-fp8.safetensors' } },
+      '7': { class_type: 'CLIPTextEncode', inputs: { text: p.prompt || '', clip: ['2', 0] } },
+      '8': { class_type: 'FluxGuidance', inputs: { conditioning: ['7', 0], guidance: p.guidance ?? 3.5 } },
+      '9': { class_type: 'CLIPTextEncode', inputs: { text: p.negative || '', clip: ['2', 0] } },
+      '10': { class_type: 'ControlNetApplyAdvanced', inputs: { positive: ['8', 0], negative: ['9', 0], control_net: ['6', 0], image: ['5', 0], strength: p.strength ?? 0.8, start_percent: 0, end_percent: p.ctrlEnd ?? 0.6 } },
+      '11': { class_type: 'EmptySD3LatentImage', inputs: { width: p.w, height: p.h, batch_size: 1 } },
+      '12': { class_type: 'KSampler', inputs: { ...seedIn(p), steps: p.steps || 25, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise: 1, model: ['1', 0], positive: ['10', 0], negative: ['10', 1], latent_image: ['11', 0] } },
+      '13': { class_type: 'VAEDecode', inputs: { samples: ['12', 0], vae: ['3', 0] } },
+      '14': { class_type: 'SaveImage', inputs: { images: ['13', 0], filename_prefix: `studio/${f.id}` } },
+    };
+  },
+
+  /* SeedVR2 扩散超分 */
+  seedvr2(f, p, up) {
+    if (!up.image) throw httpErr(400, '请先上传图片');
+    return {
+      '1': { class_type: 'LoadImage', inputs: { image: up.image } },
+      '2': { class_type: 'UNETLoader', inputs: { unet_name: p.model || 'seedvr2_7b_int8_convrot.safetensors', weight_dtype: 'default' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'seedvr2_ema_vae_fp16.safetensors' } },
+      '4': { class_type: 'SeedVR2Preprocess', inputs: { resized_images: ['1', 0] } },
+      '5': { class_type: 'VAEEncodeTiled', inputs: { pixels: ['4', 0], vae: ['3', 0], tile_size: 512, overlap: 128, temporal_size: 4096, temporal_overlap: 8 } },
+      '6': { class_type: 'SeedVR2Conditioning', inputs: { model: ['2', 0], vae_conditioning: ['5', 0] } },
+      '7': { class_type: 'KSampler', inputs: { ...seedIn(p), steps: 1, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise: 1, model: ['2', 0], positive: ['6', 0], negative: ['6', 1], latent_image: ['5', 0] } },
+      '8': { class_type: 'VAEDecodeTiled', inputs: { samples: ['7', 0], vae: ['3', 0], tile_size: 512, overlap: 128, temporal_size: 4096, temporal_overlap: 8 } },
+      '9': { class_type: 'SeedVR2PostProcessing', inputs: { images: ['8', 0], original_resized_images: ['4', 0], color_correction_method: 'none' } },
+      '10': { class_type: 'SaveImage', inputs: { images: ['9', 0], filename_prefix: `studio/${f.id}` } },
+    };
+  },
+
+  /* RelayVSR 视频超分 */
+  vsr(f, p, up) {
+    if (!up.video) throw httpErr(400, '请先上传视频');
+    const m = p.model || 'relayvsr_x4_int8_convrot.safetensors';
+    const vae = m.includes('x2') ? 'relayvsr_flash_vae_x2_fp32.safetensors' : 'relayvsr_flash_vae_x4_fp32.safetensors';
+    return {
+      '1': { class_type: 'LoadVideo', inputs: { file: up.video } },
+      '2': { class_type: 'GetVideoComponents', inputs: { video: ['1', 0] } },
+      '3': { class_type: 'UNETLoader', inputs: { unet_name: m, weight_dtype: 'default' } },
+      '4': { class_type: 'VAELoader', inputs: { vae_name: vae } },
+      '5': { class_type: 'RelayVSRConditioning', inputs: { model: ['3', 0], images: ['2', 0] } },
+      '6': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['5', 0] } },
+      '7': { class_type: 'KSampler', inputs: { ...seedIn(p), steps: 1, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise: 1, model: ['3', 0], positive: ['5', 0], negative: ['6', 0], latent_image: ['5', 1] } },
+      '8': { class_type: 'VAEDecode', inputs: { samples: ['7', 0], vae: ['4', 0] } },
+      '9': { class_type: 'CreateVideo', inputs: { images: ['8', 0], fps: ['2', 2] } },
+      '10': { class_type: 'SaveVideo', inputs: { video: ['9', 0], filename_prefix: `studio/${f.id}`, format: 'auto' } },
+    };
+  },
+};
+
+function httpErr(code, msg) { const e = new Error(msg); e.statusCode = code; return e; }
+
+/* ============================================================ ComfyUI 上传 */
+async function uploadToComfy(name, b64) {
+  const buf = Buffer.from(b64, 'base64');
+  const ext = (name.match(/\.(\w+)$/) || [, 'png'])[1].toLowerCase();
+  const mime = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mkv: 'video/x-matroska', mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', aac: 'audio/aac', ogg: 'audio/ogg', flac: 'audio/flac', opus: 'audio/opus' }[ext] || 'image/png';
+  const fd = new FormData();
+  fd.append('image', new Blob([buf], { type: mime }), name.replace(/[^\w.\-]+/g, '_'));
+  fd.append('overwrite', 'false');
+  const res = await fetch(`${COMFY}/upload/image`, { method: 'POST', body: fd, signal: AbortSignal.timeout(120000) });
+  const j = await res.json().catch(() => null);
+  if (!res.ok || !j || !j.name) throw httpErr(502, `ComfyUI 上传失败: ${JSON.stringify(j || res.status)}`);
+  return j.name;
+}
+
+/* ============================================================ 画布跨节点引用：输出图 → 重新登记进 input */
+const refCache = new Map(); // subfolder/name -> input 文件名
+async function resolveRef(ref) {
+  if (!ref || !ref.name) throw httpErr(400, '画布引用无效');
+  if (ref.type === 'input') return ref.name;
+  const key = (ref.subfolder || '') + '/' + ref.name;
+  if (refCache.has(key)) return refCache.get(key);
+  if (refCache.size > 400) refCache.clear();
+  const qs = new URLSearchParams({ filename: ref.name, subfolder: ref.subfolder || '', type: ref.type || 'output' });
+  const r = await fetch(`${COMFY}/view?${qs}`, { signal: AbortSignal.timeout(60000) });
+  if (!r.ok) throw httpErr(400, `画布引用的文件不存在于 ComfyUI: ${ref.name}`);
+  const buf = Buffer.from(await r.arrayBuffer());
+  const ext = (ref.name.match(/\.\w+$/) || ['.png'])[0].toLowerCase();
+  let h = 5381; for (let i = 0; i < key.length; i++) h = ((h * 33) ^ key.charCodeAt(i)) >>> 0;
+  const nm = await uploadToComfy(`cnv_${h.toString(36)}${ext}`, buf.toString('base64'));
+  refCache.set(key, nm);
+  return nm;
+}
+
+/* ============================================================ WebSocket 进度跟踪 */
+const prog = new Map();      // promptId -> {value,max,node,ts}
+const jobState = new Map();  // promptId -> {done, error, results}
+let ws = null, wsRetry = 0;
+
+function connectWS() {
+  let url;
+  try { url = COMFY.replace(/^http/, 'ws') + '/ws?clientId=' + CLIENT_ID; } catch { return; }
+  try { ws = new WebSocket(url); } catch (e) { scheduleReconnect(); return; }
+  ws.onopen = () => { log('WS connected'); wsRetry = 0; };
+  ws.onmessage = (ev) => {
+    if (typeof ev.data !== 'string') return; // 预览图二进制帧
+    let m; try { m = JSON.parse(ev.data); } catch { return; }
+    const d = m.data || {};
+    if (m.type === 'progress' && d.prompt_id) {
+      prog.set(d.prompt_id, { value: d.value, max: d.max, ts: Date.now() });
+    } else if (m.type === 'executing' && d.prompt_id) {
+      if (d.node) prog.set(d.prompt_id, { ...(prog.get(d.prompt_id) || {}), node: d.node, ts: Date.now() });
+      else if (!jobState.has(d.prompt_id) || !jobState.get(d.prompt_id).done) {
+        // 执行结束（结果由 /history 拉取）
+        prog.delete(d.prompt_id);
+      }
+    } else if (m.type === 'execution_success' && d.prompt_id) {
+      jobState.set(d.prompt_id, { done: true, ts: Date.now() });
+      prog.delete(d.prompt_id);
+    } else if ((m.type === 'execution_error' || m.type === 'execution_interrupted') && d.prompt_id) {
+      jobState.set(d.prompt_id, { done: true, error: d.exception_message || m.type, ts: Date.now() });
+      prog.delete(d.prompt_id);
+    }
+  };
+  ws.onclose = scheduleReconnect;
+  ws.onerror = () => { try { ws.close(); } catch { } };
+}
+function scheduleReconnect() {
+  wsRetry = Math.min(wsRetry + 1, 5);
+  setTimeout(connectWS, wsRetry * 2000);
+}
+
+/* ============================================================ 收藏 */
+const FAV_FILE = path.join(DATA_DIR, 'favorites.json');
+let favorites = [];
+try { const f = JSON.parse(fs.readFileSync(FAV_FILE, 'utf8')); if (Array.isArray(f)) favorites = f; } catch { /* first run */ }
+function saveFavorites() {
+  fsp.mkdir(DATA_DIR, { recursive: true })
+    .then(() => fsp.writeFile(FAV_FILE, JSON.stringify(favorites)))
+    .catch(e => log('favorites save fail', e.message));
+}
+
+/* ============================================================ 历史存储 */
+let history = [];
+let hSaveTimer = null;
+function loadHistory() {
+  try { history = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8')); } catch { history = []; }
+  if (!Array.isArray(history)) history = [];
+  // 迁移：早期版本把 SaveVideo 的 mp4 / SaveAudio 的 flac 解析成了 image，按扩展名纠正
+  let fixed = 0;
+  for (const e of history) for (const r of (e.results || [])) {
+    if (typeof r.name !== 'string' || r.kind === 'text') continue;
+    let k = null;
+    if (/\.(mp4|webm|mov|mkv)$/i.test(r.name)) k = 'video';
+    else if (/\.(flac|mp3|wav|ogg|m4a|opus)$/i.test(r.name)) k = 'audio';
+    else if (/\.(glb|gltf|obj|fbx|stl|ply|usdz)$/i.test(r.name)) k = 'model';
+    if (k && r.kind !== k) { r.kind = k; fixed++; }
+  }
+  if (fixed) { log(`history: 修正 ${fixed} 个结果类型`); saveHistory(); }
+}
+function saveHistory() {
+  clearTimeout(hSaveTimer);
+  hSaveTimer = setTimeout(() => {
+    fsp.mkdir(DATA_DIR, { recursive: true })
+      .then(() => fsp.writeFile(HISTORY_FILE, JSON.stringify(history.slice(0, 400))))
+      .catch(e => log('history save fail', e.message));
+  }, 400);
+}
+function findEntry(id) { return history.find(e => e.id === id); }
+/* -------- 无限画布持久化 -------- */
+const CANVAS_FILE = path.join(DATA_DIR, 'canvas.json');
+function loadCanvas() {
+  try { return JSON.parse(fs.readFileSync(CANVAS_FILE, 'utf8')); } catch { return null; }
+}
+function saveCanvas(data) {
+  const s = JSON.stringify(data);
+  if (s.length > 3 * 1024 * 1024) throw httpErr(413, '画布数据过大');
+  fsp.mkdir(DATA_DIR, { recursive: true })
+    .then(() => fsp.writeFile(CANVAS_FILE, s))
+    .catch(e => log('canvas save fail', e.message));
+}
+function summarizeParams(f, p) {
+  const s = { prompt: (p.prompt || '').slice(0, 300), model: p.model, steps: p.steps, cfg: p.cfg, lora: p.lora || null };
+  if (p.w) s.size = `${p.w}x${p.h}`;
+  if (p.frames) s.frames = p.frames;
+  if (p.scale) s.scale = p.scale;
+  if (p.expand) s.expand = p.expand;
+  if (p.task) s.task = p.task;
+  if (p.duration) s.duration = p.duration;
+  if (p.seconds) s.seconds = p.seconds;
+  if (p.faceCount) s.faceCount = p.faceCount;
+  if (p.videoFrames) s.videoFrames = p.videoFrames;
+  return s;
+}
+
+/* 解析 ComfyUI history outputs → 结果文件/文本列表 */
+function parseOutputs(out) {
+  const results = [];
+  for (const nid of Object.keys(out || {})) {
+    const o = out[nid];
+    if (Array.isArray(o.images)) for (const im of o.images) {
+      if (im.type !== 'output') continue;
+      // ComfyUI 0.40+ 的 SaveVideo 把 mp4/webm 也放在 images 键里（metadata.kind=video），按扩展名分流
+      const isVid = /\.(mp4|webm|mov|mkv)$/i.test(im.filename) || im.metadata?.kind === 'video';
+      const is3d = /\.(glb|gltf|obj|fbx|stl|ply|usdz)$/i.test(im.filename);
+      results.push({ kind: isVid ? 'video' : is3d ? 'model' : 'image', name: im.filename, subfolder: im.subfolder || '' });
+    }
+    if (o.video) results.push({ kind: 'video', name: o.video.filename, subfolder: o.video.subfolder || '' });
+    if (o.audio) for (const a of (Array.isArray(o.audio) ? o.audio : [o.audio])) {
+      if (a && a.filename) results.push({ kind: 'audio', name: a.filename, subfolder: a.subfolder || '' });
+    }
+    if (Array.isArray(o.gifs)) for (const g of o.gifs) {
+      results.push({ kind: g.format === 'image/webp' || g.format === 'image/gif' ? 'image' : 'video', name: g.filename, subfolder: g.subfolder || '' });
+    }
+    if (Array.isArray(o["3d"])) for (const m of o["3d"]) {
+      if (m.filename) results.push({ kind: 'model', name: m.filename, subfolder: m.subfolder || '' });
+    }
+    // 文本结果（ShowText|pysssss / WD14Tagger 等输出节点）
+    for (const key of ['text', 'result', 'RESULT']) {
+      if (Array.isArray(o[key])) {
+        const txt = o[key].map(x => Array.isArray(x) ? x.join('\n') : String(x)).join('\n').trim();
+        if (txt && !results.some(r => r.kind === 'text')) results.unshift({ kind: 'text', content: txt.slice(0, 4000) });
+      } else if (typeof o[key] === 'string' && o[key].trim() && !results.some(r => r.kind === 'text')) {
+        results.unshift({ kind: 'text', content: o[key].trim().slice(0, 4000) });
+      }
+    }
+  }
+  return results;
+}
+
+/* 拉取 history 并更新存储；返回 {status, results, error} */
+async function reconcile(id) {
+  const r = await comfyGet(`/history/${id}`, 15000);
+  const entry = r.json && r.json[id];
+  if (!entry) return null;
+  const status = entry.status || {};
+  const results = parseOutputs(entry.outputs);
+  const errNode = (status.failures && status.failures[0]) || null;
+  let error = null;
+  if (errNode) error = errNode.error_message ? String(errNode.error_message).slice(0, 400) : (errNode.exception_message || '执行失败');
+  else if (status.status_str === 'error') error = 'ComfyUI 执行出错';
+  else if (status.completed && !results.length) error = '任务完成但没有产出文件（可能模型加载失败）';
+  const out = { status: error ? 'error' : results.length ? 'done' : null, results, error };
+  const e = findEntry(id);
+  if (e && out.status) {
+    e.status = out.status; e.doneAt = now();
+    if (out.results.length) e.results = out.results;
+    if (error) e.error = error;
+    saveHistory();
+  }
+  return out;
+}
+
+/* ============================================================ HTTP 服务 */
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.json': 'application/json' };
+
+function send(res, code, body, headers = {}) {
+  if (res.headersSent) { try { res.end(); } catch { } return; }
+  const buf = typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body);
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', ...headers });
+  res.end(buf);
+}
+function readBody(reqObj) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    reqObj.on('data', c => { size += c.length; if (size > MAX_BODY) { reject(httpErr(413, '请求体过大')); reqObj.destroy(); } else chunks.push(c); });
+    reqObj.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch { reject(httpErr(400, 'JSON 解析失败')); } });
+    reqObj.on('error', reject);
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  const u = new URL(req.url, 'http://x');
+  const p = u.pathname;
+  try {
+    /* ---------- API ---------- */
+    if (p === '/api/features' && req.method === 'GET') {
+      return send(res, 200, { ok: true, cats: CATS, features: FEATURES, samplers: SAMPLERS, schedulers: SCHEDULERS });
+    }
+    if (p === '/api/favorites' && req.method === 'GET') {
+      return send(res, 200, { ok: true, favorites });
+    }
+    if (p === '/api/favorites' && req.method === 'POST') {
+      const b = await readBody(req);
+      if (!featById[b.feature]) return send(res, 400, { ok: false, error: '未知功能' });
+      const i = favorites.indexOf(b.feature);
+      if (b.on && i < 0) favorites.push(b.feature);
+      if (!b.on && i >= 0) favorites.splice(i, 1);
+      saveFavorites();
+      return send(res, 200, { ok: true, favorites });
+    }
+    if (p === '/api/health' && req.method === 'GET') {
+      let comfy = false, queue = null;
+      try {
+        const r = await Promise.race([comfyGet('/system_stats', 4000), new Promise((_, rej) => setTimeout(() => rej(new Error('t')), 4500))]);
+        comfy = r.status === 200;
+        if (comfy) { const q = await comfyGet('/queue', 4000); queue = { running: (q.json?.queue_running || []).length, pending: (q.json?.queue_pending || []).length }; }
+      } catch { /* comfy down */ }
+      return send(res, 200, { ok: true, comfy, queue, ws: ws && ws.readyState === 1 });
+    }
+    if (p === '/api/free' && req.method === 'POST') {
+      const r = await req2(`${COMFY}/free`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ unload_models: true, free_memory: true }) }, 30000);
+      return send(res, r.status === 200 ? 200 : 502, { ok: r.status === 200 });
+    }
+    /* 大模型（Strata）显存切换：check 检测 / free 让位给 ComfyUI / take 收回。
+       reserve_mib 语义 = 为其它程序留出的空闲显存 MiB（0 = 引擎全部收回） */
+    if (p === '/api/vram' && req.method === 'POST') {
+      const body = await readBody(req);
+      const act = body?.action;
+      if (!STRATA) return send(res, 200, { ok: true, strata: false });
+      const hdr = { 'Content-Type': 'application/json', ...(STRATA_KEY ? { Authorization: 'Bearer ' + STRATA_KEY } : {}) };
+      const RESERVE = Number(process.env.STRATA_RESERVE_MIB || 18000);
+      try {
+        if (act === 'check') {
+          const r = await req2(`${STRATA}/metrics`, { method: 'GET', headers: STRATA_KEY ? { Authorization: 'Bearer ' + STRATA_KEY } : {} }, 8000);
+          const fm = r.json?.engine?.vram?.vram_free_mib;
+          if (r.status !== 200 || fm === undefined) return send(res, 200, { ok: false, strata: false, code: r.status });
+          return send(res, 200, { ok: true, strata: true, free_mib: fm, need_switch: fm < RESERVE - 4000 });
+        }
+        if (act === 'free') {
+          const r = await req2(`${STRATA}/v1/vram`, { method: 'POST', headers: hdr, body: JSON.stringify({ reserve_mib: RESERVE }) }, 130000);
+          return send(res, 200, { ok: r.status === 200, code: r.status, free_mib: r.json?.vram_free_mib, ...(r.json && r.json.error ? { error: r.json.error.message || '切换失败' } : {}) });
+        }
+        if (act === 'take') {
+          const r = await req2(`${STRATA}/v1/vram`, { method: 'POST', headers: hdr, body: JSON.stringify({ reserve_mib: 0 }) }, 130000);
+          return send(res, 200, { ok: r.status === 200, code: r.status, free_mib: r.json?.vram_free_mib, ...(r.json && r.json.error ? { error: r.json.error.message || '收回失败' } : {}) });
+        }
+      } catch (e) { return send(res, 200, { ok: false, strata: false, error: e.message }); }
+      return send(res, 400, { ok: false, error: 'unknown action' });
+    }
+    if (p === '/api/upload' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body?.name || !body?.b64) return send(res, 400, { ok: false, error: '缺 name/b64' });
+      const nm = await uploadToComfy(String(body.name).replace(/[^\w.\-一-龥]/g, '_'), body.b64);
+      return send(res, 200, { ok: true, name: nm });
+    }
+    if (p === '/api/canvas' && req.method === 'GET') return send(res, 200, { ok: true, canvas: loadCanvas() });
+    if (p === '/api/canvas' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body || !Array.isArray(body.nodes) || !Array.isArray(body.links)) return send(res, 400, { ok: false, error: '画布数据格式错误' });
+      saveCanvas({ nodes: body.nodes, links: body.links, view: body.view || { x: 0, y: 0, z: 1 }, seq: body.seq || 1 });
+      return send(res, 200, { ok: true });
+    }
+    if (p === '/api/generate' && req.method === 'POST') {
+      const body = await readBody(req);
+      const f = featById[body.feature];
+      if (!f) return send(res, 400, { ok: false, error: '未知功能: ' + body.feature });
+      const p2 = body.params || {};
+      // 上传文件
+      const up = {};
+      if (body.uploads) {
+        if (body.uploads.image?.b64) up.image = await uploadToComfy(body.uploads.image.name || 'input.png', body.uploads.image.b64);
+        if (body.uploads.image2?.b64) up.image2 = await uploadToComfy(body.uploads.image2.name || 'input2.png', body.uploads.image2.b64);
+        if (body.uploads.image3?.b64) up.image3 = await uploadToComfy(body.uploads.image3.name || 'input3.png', body.uploads.image3.b64);
+        for (let i = 4; i <= 9; i++) {
+          if (body.uploads['image' + i]?.b64) up['image' + i] = await uploadToComfy(body.uploads['image' + i].name || `input${i}.png`, body.uploads['image' + i].b64);
+        }
+        for (const k of ['audio', 'audio2', 'audio3']) {
+          if (body.uploads[k]?.b64) up[k] = await uploadToComfy(body.uploads[k].name || `${k}.mp3`, body.uploads[k].b64);
+        }
+        if (body.uploads.mask?.b64) up.mask = await uploadToComfy('mask_' + (body.uploads.mask.name || 'm.png'), body.uploads.mask.b64);
+        if (body.uploads.video?.b64) up.video = await uploadToComfy(body.uploads.video.name || 'input.mp4', body.uploads.video.b64);
+      }
+      // 画布连线引用：上游输出文件 → 自动登记为输入（refs 覆盖同名 uploads）
+      if (body.refs) for (const [slot, ref] of Object.entries(body.refs)) {
+        if (ref && ref.name) up[slot] = await resolveRef(ref);
+      }
+      const builder = BUILD[f.kind];
+      if (!builder) return send(res, 500, { ok: false, error: '构建器缺失' });
+      const wf = builder(f, p2, up);
+      const r = await comfyPost('/prompt', { prompt: wf, client_id: CLIENT_ID }, 30000);
+      // 成功响应: {prompt_id, number, node_errors:{}} —— 空对象是正常情况，只有非空才算错误
+      const hasNodeErr = r.json && r.json.node_errors && Object.keys(r.json.node_errors).length > 0;
+      if (!r.json || !r.json.prompt_id || r.json.error || hasNodeErr || r.status !== 200) {
+        // 优先提取 node_errors 里的具体原因（顶层 error.details 常为空串）
+        let detail;
+        if (hasNodeErr) {
+          const msgs = [];
+          for (const ne of Object.values(r.json.node_errors)) for (const e of (ne.errors || [])) {
+            const cls = ne.class_type ? `[${ne.class_type}] ` : '';
+            msgs.push(cls + e.message + (e.details ? `（${e.details}）` : ''));
+          }
+          detail = msgs.join('；').slice(0, 500);
+        } else detail = r.json ? JSON.stringify(r.json.error || r.json).slice(0, 600) : ('HTTP ' + r.status + ' ' + r.text.slice(0, 300));
+        return send(res, 502, { ok: false, error: 'ComfyUI 拒绝任务: ' + detail });
+      }
+      const id = r.json.prompt_id;
+      history.unshift({
+        id, feature: f.id, featureTitle: f.title, cat: f.cat,
+        params: summarizeParams(f, p2), status: 'running', createdAt: now(), results: [],
+      });
+      saveHistory();
+      return send(res, 200, { ok: true, id });
+    }
+    if (p.startsWith('/api/status/') && req.method === 'GET') {
+      const id = p.slice(12);
+      // 1) 已解析过的结果
+      let st = jobState.get(id);
+      if (st && st.done && st.results) return send(res, 200, { ok: true, status: st.error ? 'error' : 'done', results: st.results, error: st.error });
+      // 2) WS 报错过
+      if (st && st.error && !st.results) {
+        const e = findEntry(id); if (e && e.status === 'running') { e.status = 'error'; e.error = st.error; e.doneAt = now(); saveHistory(); }
+        return send(res, 200, { ok: true, status: 'error', error: st.error });
+      }
+      // 3) 查 ComfyUI history（权威）
+      let recErr = false;
+      const rec = await reconcile(id).catch(() => { recErr = true; return null; });
+      if (rec && rec.status) {
+        jobState.set(id, { done: true, results: rec.results, error: rec.error, ts: Date.now() });
+        return send(res, 200, { ok: true, status: rec.status, results: rec.results, error: rec.error });
+      }
+      // 4) 队列状态 + 进度
+      let pos = null, running = false, qok = true;
+      try {
+        const q = await comfyGet('/queue', 5000);
+        const run = (q.json?.queue_running || []).some(i => i[1] === id);
+        const idx = (q.json?.queue_pending || []).findIndex(i => i[1] === id);
+        running = run; pos = idx >= 0 ? idx + 1 : null;
+      } catch { qok = false; /* comfy 暂时不可达 */ }
+      const e0 = findEntry(id);
+      const age = e0 && e0.createdAt ? Date.now() - new Date(e0.createdAt).getTime() : 0;
+      // WS 已报成功、正在等 /history 落库：视为收尾中（超 60s 仍无历史则按丢失处理）
+      if (st && st.done && !st.error && age <= 60000) return send(res, 200, { ok: true, status: 'running', progress: 99 });
+      const pr = prog.get(id);
+      const stale = pr && Date.now() - pr.ts > 30000;
+      if ((!pr || stale) && !running && pos === null) {
+        // 不在队列也不在历史：刚提交宽容 15 秒；更久判定丢失（被移出队列 / ComfyUI 重启清了历史）
+        if (qok && !recErr && age > 15000) {
+          const lostMsg = '任务在 ComfyUI 中已丢失（可能被移出队列或 ComfyUI 已重启），请重试';
+          jobState.set(id, { done: true, error: lostMsg, ts: Date.now() });
+          if (e0 && e0.status === 'running') { e0.status = 'error'; e0.error = lostMsg; e0.doneAt = now(); saveHistory(); }
+          return send(res, 200, { ok: true, status: 'error', error: lostMsg });
+        }
+        return send(res, 200, { ok: true, status: 'queued', progress: 0 });
+      }
+      return send(res, 200, {
+        ok: true, status: running ? 'running' : 'queued',
+        progress: pr && pr.max ? Math.round(pr.value / pr.max * 100) : 0,
+        pos,
+      });
+    }
+    if (p === '/api/file' && req.method === 'GET') {
+      const name = u.searchParams.get('name');
+      const sub = u.searchParams.get('subfolder') || '';
+      const type = u.searchParams.get('type') || 'output';
+      if (!name) return send(res, 400, 'need name');
+      const qs = new URLSearchParams({ filename: name, subfolder: sub, type });
+      // Range 透传：视频拖动进度条需要 206 分段响应
+      const fh = {};
+      if (req.headers.range) fh.Range = req.headers.range;
+      const upstream = await fetch(`${COMFY}/view?${qs}`, { headers: fh, signal: AbortSignal.timeout(300000) });
+      if (!upstream.ok && upstream.status !== 206) return send(res, upstream.status, 'file not found');
+      const ct = upstream.headers.get('content-type') || 'application/octet-stream';
+      const headers = { 'Content-Type': ct, 'Accept-Ranges': 'bytes', 'Cache-Control': type === 'output' ? 'public, max-age=86400' : 'no-cache' };
+      const cl = upstream.headers.get('content-length');
+      if (cl) headers['Content-Length'] = cl; // 206 响应必须显式长度（不能用 chunked）
+      const cr = upstream.headers.get('content-range');
+      if (cr) headers['Content-Range'] = cr;
+      if (u.searchParams.get('download')) headers['Content-Disposition'] = `attachment; filename="${encodeURIComponent(name)}"`;
+      res.writeHead(upstream.status, headers);
+      const reader = upstream.body.getReader();
+      const pump = async () => {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) { res.end(); break; }
+          if (!res.write(Buffer.from(value))) await new Promise(r => res.once('drain', r));
+        }
+      };
+      pump().catch(() => res.destroy());
+      return;
+    }
+    if (p.startsWith('/api/cancel/') && req.method === 'POST') {
+      const id = p.slice(12);
+      // 已完成的任务：直接收下结果，不算取消
+      try {
+        const rec = await reconcile(id);
+        if (rec && rec.status === 'done') {
+          jobState.set(id, { done: true, results: rec.results, ts: Date.now() });
+          return send(res, 200, { ok: true, alreadyDone: true, results: rec.results });
+        }
+      } catch { /* comfy 不可达时走正常取消 */ }
+      let removed = false;
+      try {
+        const q = await comfyGet('/queue', 5000);
+        const pend = (q.json?.queue_pending || []).find(i => i[1] === id);
+        if (pend) { await req2(`${COMFY}/queue`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ remove: [id] }) }, 5000); removed = true; }
+      } catch { }
+      try { await req2(`${COMFY}/interrupt`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt_id: id }) }, 5000); } catch { }
+      jobState.set(id, { done: true, error: '已手动取消', ts: Date.now() });
+      prog.delete(id);
+      const e = findEntry(id);
+      if (e && e.status === 'running') { e.status = 'error'; e.error = '已手动取消'; e.doneAt = now(); saveHistory(); }
+      return send(res, 200, { ok: true, removed });
+    }
+    if (p === '/api/history' && req.method === 'GET') {
+      const feat = u.searchParams.get('feature');
+      const limit = Math.min(+u.searchParams.get('limit') || 60, 200);
+      let list = history;
+      if (feat) list = list.filter(e => e.feature === feat);
+      return send(res, 200, { ok: true, history: list.slice(0, limit) });
+    }
+    if (p.startsWith('/api/history/') && req.method === 'DELETE') {
+      const id = p.slice(13);
+      const i = history.findIndex(e => e.id === id);
+      if (i >= 0) { history[i].status = 'deleted'; history.splice(i, 1); saveHistory(); }
+      return send(res, 200, { ok: true });
+    }
+    if (p === '/api/retry-sweep' && req.method === 'POST') { // 手动对账 running 条目
+      const run = history.filter(e => e.status === 'running').slice(0, 20);
+      for (const e of run) await reconcile(e.id).catch(() => { });
+      return send(res, 200, { ok: true, swept: run.length });
+    }
+
+    /* ---------- 静态 ---------- */
+    if (req.method !== 'GET') return send(res, 405, 'method not allowed');
+    let fp = path.normalize(path.join(PUB, p === '/' ? 'index.html' : p));
+    if (!fp.startsWith(PUB)) return send(res, 403, 'forbidden');
+    if (!fs.existsSync(fp) || fs.statSync(fp).isDirectory()) fp = path.join(PUB, 'index.html');
+    const ext = path.extname(fp).toLowerCase();
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    fs.createReadStream(fp).pipe(res);
+  } catch (e) {
+    const code = e.statusCode || (e.name === 'TimeoutError' ? 504 : 500);
+    log('ERR', p, e.message);
+    try { send(res, code, { ok: false, error: e.message }); } catch { }
+  }
+});
+
+/* 启动 */
+if (process.env.STUDIO_TEST) { module.exports = { BUILD, FEATURES, featById, parseOutputs }; }
+else {
+fs.mkdirSync(DATA_DIR, { recursive: true });
+loadHistory();
+// 启动对账：把 running 状态的历史条目与 ComfyUI 对账
+setTimeout(async () => {
+  const run = history.filter(e => e.status === 'running').slice(0, 30);
+  for (const e of run) await reconcile(e.id).catch(() => { });
+}, 2500);
+connectWS();
+server.listen(PORT, () => log(`Comfy Studio listening on :${PORT} → ${COMFY}`));
+}
