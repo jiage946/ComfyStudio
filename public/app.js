@@ -205,7 +205,7 @@ function renderStudio() {
     <button class="hist-tab" id="histTab">🗂 生成历史</button>
     <aside class="hist-side" id="histSide">
       <div class="hs-head"><b>🗂 生成历史</b><button class="mini-btn" id="histClose">✕ 收起</button></div>
-      <div class="hs-tip">拖图片到上传槽即可作为输入</div>
+      <div class="hs-tip">拖图片/视频/音频到上传槽即可作为输入</div>
       <div class="hist-list" id="histList"><span style="color:var(--tx3);font-size:11px">加载中…</span></div>
     </aside>
     <div class="studio">
@@ -471,7 +471,7 @@ async function loadHistSide() {
       const img = e.results.find(x => x.kind === 'image');
       const vid = e.results.find(x => x.kind === 'video');
       const th = img || vid;
-      return `<div class="hitem ${img ? '' : 'nodrag'}" data-id="${e.id}" ${img ? 'draggable="true"' : ''}>
+      return `<div class="hitem" data-id="${e.id}" ${th || e.results.find(x => x.kind === 'audio') ? 'draggable="true"' : ''}>
         ${img ? `<img src="${fileUrl(img)}" loading="lazy">` : vid ? `<video src="${fileUrl(vid)}" muted preload="metadata"></video>` : `<div class="hicon">${{ model: '🧊', audio: '🎵' }[e.results[0].kind] || '📝'}</div>`}
         <div class="cap">${esc(e.featureTitle || e.feature)} · ${fmtTime(e.createdAt)}</div>
       </div>`;
@@ -479,9 +479,13 @@ async function loadHistSide() {
     $$('.hitem', box).forEach(el => {
       const e = items.find(x => x.id === el.dataset.id);
       const img = e.results.find(x => x.kind === 'image');
+      const vid = e.results.find(x => x.kind === 'video');
+      const aud = e.results.find(x => x.kind === 'audio');
+      const res = img || vid || aud;
       el.addEventListener('dragstart', ev => {
-        if (!img) { ev.preventDefault(); return; }
-        ev.dataTransfer.setData('text/studio-img', JSON.stringify({ name: img.name, subfolder: img.subfolder }));
+        if (!res) { ev.preventDefault(); return; }
+        ev.dataTransfer.setData('text/studio-ref', JSON.stringify({ name: res.name, subfolder: res.subfolder, kind: res.kind }));
+        if (img) ev.dataTransfer.setData('text/studio-img', JSON.stringify({ name: img.name, subfolder: img.subfolder }));
         ev.dataTransfer.effectAllowed = 'copy';
         el.classList.add('drag');
       });
@@ -503,9 +507,15 @@ function updateZonePreview(slot) {
   }
 }
 
-async function applyHistoryToSlot(slot, ref) {
+async function applyHistoryToSlot(slot, ref, isVid = false, isAud = false) {
   try {
+    const ext = (ref.name.match(/\.(\w+)$/) || [, ''])[1].toLowerCase();
+    const kind = ref.kind || (['mp4', 'webm', 'mov', 'mkv'].includes(ext) ? 'video' : ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'opus'].includes(ext) ? 'audio' : 'image');
+    if (isVid && kind !== 'video') return toast('这个槽需要视频素材 🎬', 'err');
+    if (isAud && kind !== 'audio' && kind !== 'video') return toast('这个槽需要音频素材 🎵', 'err');
+    if (!isVid && !isAud && kind !== 'image') return toast('视频/音频请拖到对应的上传槽', 'err');
     const blob = await (await fetch(fileUrl(ref))).blob();
+    if (kind !== 'image') return handleFile(new File([blob], ref.name, { type: blob.type || kind + '/' + ext }), slot, isVid, isAud);
     const dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
     const dims = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res({ w: im.naturalWidth, h: im.naturalHeight }); im.onerror = rej; im.src = dataUrl; });
     state.uploads[slot] = { dataUrl, w: dims.w, h: dims.h, name: ref.name.replace(/\.\w+$/, '.png') };
@@ -679,8 +689,8 @@ function wireForm(f) {
     zone.ondragleave = () => zone.classList.remove('dropover');
     zone.ondrop = e => {
       e.preventDefault(); zone.classList.remove('dropover');
-      const hist = e.dataTransfer.getData('text/studio-img');
-      if (hist && !isVid && !isAud) { try { applyHistoryToSlot(slot, JSON.parse(hist)); } catch { } return; }
+      const hist = e.dataTransfer.getData('text/studio-ref') || e.dataTransfer.getData('text/studio-img');
+      if (hist) { try { applyHistoryToSlot(slot, JSON.parse(hist), isVid, isAud); } catch { } return; }
       if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0], slot, isVid, isAud);
     };
     fin.onchange = () => fin.files[0] && handleFile(fin.files[0], slot, isVid, isAud);
