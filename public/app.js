@@ -1485,20 +1485,50 @@ function apPlainHtml(raw) {
   }
   return out + esc(raw.slice(last));
 }
+function jsonLenient(s) {
+  let v; try { return JSON.parse(s); } catch { }
+  try { v = JSON.parse(s.replace(/,\s*([}\]])/g, '$1')); if (v) return v; } catch { }
+  let out = '', st = [], inStr = false, bs = false;
+  for (const ch of s) {
+    if (inStr) { out += ch; if (bs) { bs = false; continue; } if (ch === '\\') { bs = true; continue; } if (ch === '"') inStr = false; continue; }
+    if (ch === '"') { inStr = true; out += ch; continue; }
+    if (ch === '{' || ch === '[') { st.push(ch); out += ch; continue; }
+    if (ch === '}' || ch === ']') {
+      const want = st[st.length - 1] === '{' ? '}' : ']';
+      if (ch === want) { st.pop(); out += ch; continue; }
+      if (ch === '}' && st.includes('{')) { while (st.length && st[st.length - 1] !== '{') st.pop(); st.pop(); out += '}'; continue; }
+      continue;
+    }
+    out += ch;
+  }
+  if (inStr) out += '"';
+  out = out.replace(/,\s*([}\]])/g, '$1');
+  while (st.length) out += st.pop() === '{' ? '}' : ']';
+  try { return JSON.parse(out); } catch { return null; }
+}
+function apCanvasCardHtml(spec) {
+  const name = (f) => { const t = (typeof cvFeat === 'function' && cvFeat(String(f))) ? cvFeat(String(f)).title : null; return t || String(f); };
+  const key = JSON.stringify(spec);
+  const auto = window._apAutoBuilt && window._apAutoBuilt.has(key);
+  return `<div class="ap-canvas"><b>🕸 画布方案${auto ? ' · 已自动搭建' : ''}</b><p>${spec.nodes.length} 个节点 · ${(spec.links || []).length} 条连线：${esc(spec.nodes.map(n => name(n.feat)).join('、'))}</p><button class="ap-canvas-build" data-c="${encodeURIComponent(key)}">${auto ? '↻ 重新搭建' : (spec.autoRun ? '▶ 搭建并自动运行' : '🔧 搭建到画布')}</button></div>`;
+}
 function apCanvasHtml(raw) {
   const re = /```canvas\s*\n?([\s\S]*?)```/g;
   let out = '', last = 0, m;
   while ((m = re.exec(raw))) {
     out += apPlainHtml(raw.slice(last, m.index));
-    let spec = null; try { spec = JSON.parse(m[1]); } catch { }
-    if (spec && Array.isArray(spec.nodes) && spec.nodes.length) {
-      const name = (f) => { const t = (typeof cvFeat === 'function' && cvFeat(String(f))) ? cvFeat(String(f)).title : null; return t || String(f); };
-      const auto = window._apAutoBuilt && window._apAutoBuilt.has(m[1].trim());
-      out += `<div class="ap-canvas"><b>🕸 画布方案${auto ? ' · 已自动搭建' : ''}</b><p>${spec.nodes.length} 个节点 · ${(spec.links || []).length} 条连线：${esc(spec.nodes.map(n => name(n.feat)).join('、'))}</p><button class="ap-canvas-build" data-c="${encodeURIComponent(JSON.stringify(spec))}">${auto ? '↻ 重新搭建' : (spec.autoRun ? '▶ 搭建并自动运行' : '🔧 搭建到画布')}</button></div>`;
-    } else out += esc(m[0]);
+    const spec = jsonLenient(m[1]);
+    if (spec && Array.isArray(spec.nodes) && spec.nodes.length) out += apCanvasCardHtml(spec);
+    else out += esc(m[0]);
     last = m.index + m[0].length;
   }
-  return out + apPlainHtml(raw.slice(last));
+  const tail = raw.slice(last);
+  const open = tail.indexOf('```canvas');
+  if (open !== -1 && tail.indexOf('```', open + 9) === -1) {
+    const spec = jsonLenient(tail.slice(open + 9));
+    if (spec && Array.isArray(spec.nodes) && spec.nodes.length) return out + apPlainHtml(tail.slice(0, open)) + apCanvasCardHtml(spec);
+  }
+  return out + apPlainHtml(tail);
 }
 async function apBuildCanvas(spec) {
   if (!CV.loaded) { CV.loaded = true; try { await cvFetch(); } catch { } }
@@ -1668,7 +1698,8 @@ async function apSend() {
     const r = await api('/api/chat', { method: 'POST', body: JSON.stringify({ canvasId: (typeof cvProjQ === 'function' && localStorage.getItem('cvProjId')) || undefined, messages: apMsgs.filter(m => !m.error).map(m => ({ role: m.role, content: m.send || m.content, img: m.img || undefined, skillIds: m.skillIds || undefined })).slice(-40) }) });
     if (r.ok && r.text) {
       const wfRe = /```wf\s*\n?([\s\S]*?)```/g; let wm; while ((wm = wfRe.exec(r.text))) { try { const j = JSON.parse(wm[1]); if (j && j.cat && j.feat) apSaveWfPref(j); } catch { } }
-      const cvRe = /```canvas\s*\n?([\s\S]*?)```/g; let cm; while ((cm = cvRe.exec(r.text))) { try { const spec = JSON.parse(cm[1]); if (spec && Array.isArray(spec.nodes) && spec.nodes.length) { (window._apAutoBuilt = window._apAutoBuilt || new Set()).add(cm[1].trim()); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } } catch { } }
+      const cvRe = /```canvas\s*\n?([\s\S]*?)```/g; let cm; while ((cm = cvRe.exec(r.text))) { const spec = jsonLenient(cm[1]); if (spec && Array.isArray(spec.nodes) && spec.nodes.length) { (window._apAutoBuilt = window._apAutoBuilt || new Set()).add(JSON.stringify(spec)); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } }
+      { const open = r.text.indexOf('```canvas'); if (open !== -1 && r.text.indexOf('```', open + 9) === -1) { const spec = jsonLenient(r.text.slice(open + 9)); if (spec && Array.isArray(spec.nodes) && spec.nodes.length) { (window._apAutoBuilt = window._apAutoBuilt || new Set()).add(JSON.stringify(spec)); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } } }
       if (r.compacted && r.summary) { apMsgs = [{ role: 'assistant', content: r.summary, meta: true }, ...apMsgs.slice(-4)]; toast('🗜 上下文接近上限，已自动压缩早前对话', 'ok'); }
       apMsgs.push({ role: 'assistant', content: r.text });
     }
