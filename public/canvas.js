@@ -54,6 +54,15 @@ function cvSlots(n) {
   return s;
 }
 const cvPrimary = (n) => ['video', 'image', 'audio', 'text'].find(k => (n.out || []).some(r => r.kind === k));
+/* 空节点也给出输出端口：按功能推断将产出的类型 */
+const cvOutKind = (n) => {
+  const p = cvPrimary(n); if (p) return p;
+  const f = cvFeat(n.feat); if (!f || f.kind === 'compare') return null;
+  if (f.kind === 'agent_text' || ['describe', 'tagger'].includes(f.kind)) return 'text';
+  if (f.cat === 'video') return 'video';
+  if (f.cat === 'audio') return 'audio';
+  return 'image';
+};
 function cvExpect(f) {
   if (f.kind === 'agent_text') return '文本';
   if (['describe', 'tagger'].includes(f.kind)) return '文本';
@@ -228,7 +237,7 @@ function cvNodeHtml(n) {
     ${(f.kind === 'compare' ? cvCmpUrls(n).every(Boolean) : r && (prim === 'image' || prim === 'video') && n.status !== 'run') ? `<button class="cv-zoom" title="放大查看"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8M10.5 7.8v5.4M7.8 10.5h5.4"/></svg></button>` : ''}
     ${n.status === 'run' ? `<div class="cv-runov"><div class="cv-spin"></div><i>${n.prog ? n.prog + '%' : '生成中…'}</i></div>` : ''}
     <i class="cv-dot in" data-dir="in" title="输入"></i>
-    ${prim ? `<i class="cv-dot out" data-dir="out" data-kind="${prim}" style="border-color:${CV_COLORS[prim]}" title="拖我 → 引用生成"></i>` : ''}
+    ${(() => { const ok = cvOutKind(n); return ok ? `<i class="cv-dot out" data-dir="out" data-kind="${ok}" style="border-color:${CV_COLORS[ok]}" title="${prim ? '拖我 → 引用生成' : '拖我 → 连线（运行后产出' + ({ text: '文本', image: '图片', video: '视频', audio: '音频' }[ok]) + '）'}"></i>` : ''; })()}
   </div>`;
 }
 function cvRenderNodes() {
