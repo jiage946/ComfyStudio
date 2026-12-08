@@ -1521,10 +1521,10 @@ async function apBuildCanvas(spec) {
   const map = {};
   const order = [];
   if (!lks.length) {
-    defs.forEach((d, i) => { map[d.id] = mkNode(d, baseX + i * 440, 200); order.push(map[d.id]); });
+    defs.forEach((d, i) => { map[d.id] = mkNode(d, baseX + i * 350, 200); order.push(map[d.id]); });
   } else {
     Object.keys(cols).map(Number).sort((a, b) => a - b).forEach((c, ci) => {
-      cols[c].forEach((d, i) => { map[d.id] = mkNode(d, baseX + ci * 440, 200 + i * 400); order.push(map[d.id]); });
+      cols[c].forEach((d, i) => { map[d.id] = mkNode(d, baseX + ci * 350, 200 + i * 400); order.push(map[d.id]); });
     });
   }
   let linked = 0;
@@ -1551,6 +1551,7 @@ async function apBuildCanvas(spec) {
   if (location.hash.startsWith('#/canvas')) { cvRenderNodes(); cvRenderDock(); }
   else location.hash = '#/canvas';
   toast(`已搭建 ${defs.length} 个节点 · ${linked} 条连线 ✓`, 'ok');
+  setTimeout(() => { if (CV.alive) cvFitView(order); }, 400);
   if (spec.autoRun) {
     await new Promise(r => setTimeout(r, 1200));
     toast('🏃 开始自动运行…', 'ok');

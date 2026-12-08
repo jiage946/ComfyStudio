@@ -828,10 +828,12 @@ function cvZoomBy(k) {
   CV.view.x = cx - (cx - CV.view.x) * z / z0; CV.view.y = cy - (cy - CV.view.y) * z / z0;
   CV.view.z = z; cvApplyView(); cvSave();
 }
-function cvFitView() {
+function cvFitView(onlyIds) {
   if (!CV.nodes.length) { CV.view = { x: 80, y: 60, z: 1 }; cvApplyView(); cvSave(); return; }
   let x1 = 1e9, y1 = 1e9, x2 = -1e9, y2 = -1e9;
-  $$('.cv-node', cvWorld()).forEach(el => {
+  const els = $$('.cv-node', cvWorld()).filter(el => !onlyIds || !onlyIds.length || onlyIds.includes(el.dataset.id));
+  if (!els.length) return;
+  els.forEach(el => {
     x1 = Math.min(x1, +el.offsetLeft); y1 = Math.min(y1, +el.offsetTop);
     x2 = Math.max(x2, +el.offsetLeft + el.offsetWidth); y2 = Math.max(y2, +el.offsetTop + el.offsetHeight);
   });
