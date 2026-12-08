@@ -6,7 +6,7 @@
 <title>Comfy Studio · AI 创作工坊</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎨</text></svg>">
 <style>[hidden]{display:none!important}</style>
-<link rel="stylesheet" href="/style.css?v=73">
+<link rel="stylesheet" href="/style.css?v=74">
 </head>
 <body>
 <div class="bg-glow"></div>
@@ -106,12 +106,22 @@
 <aside class="agent-side" id="agentPanel" hidden>
   <div class="ap-head"><b>🤖 Agent 助手</b><span class="ap-model" id="apModel" title="当前使用的大模型"></span><button class="mini-btn" id="apClear" title="清空对话">🗑</button><button class="mini-btn" id="apX" title="收起">✕</button></div>
   <div class="ap-msgs" id="apMsgs"></div>
-  <div class="ap-input"><textarea id="apTa" rows="2" placeholder="问我创作思路、让我写提示词…（Enter 发送，Shift+Enter 换行）"></textarea><button class="ap-send" id="apSend" title="发送">↑</button></div>
+  <div class="ap-input">
+    <div class="ap-chips" id="apChips" hidden></div>
+    <div class="ap-menu" id="apMenu" hidden></div>
+    <div class="ap-bar">
+      <button class="ap-tool" id="apFile" title="上传文件：文本/代码/压缩包会读取内容，图片随消息附上，视频等作为素材引用">📎</button>
+      <button class="ap-tool" id="apSkill" title="加载技能（或在输入框输入 /）">⚡</button>
+      <textarea id="apTa" rows="2" placeholder="问我创作思路、让我写提示词…（Enter 发送，/ 加载技能）"></textarea>
+      <button class="ap-send" id="apSend" title="发送">↑</button>
+    </div>
+  </div>
+  <input type="file" id="apFileIn" multiple hidden>
 </aside>
 
 <div class="toasts" id="toasts"></div>
 
-<script src="/app.js?v=73"></script>
-<script src="/canvas.js?v=73"></script>
+<script src="/app.js?v=74"></script>
+<script src="/canvas.js?v=74"></script>
 </body>
 </html>

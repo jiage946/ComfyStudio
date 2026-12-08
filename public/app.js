@@ -1362,6 +1362,84 @@ function openSettings() {
 }
 
 /* ---------------- 启动 ---------------- */
+/* ---------------- 助手附件与 / 技能菜单 ---------------- */
+let apFiles = [];
+let apSkills = [];
+let apMenuIdx = 0, apMenuList = [];
+const AP_TEXT_RE = /\.(txt|md|markdown|json|jsonl|json5|csv|tsv|srt|vtt|log|ini|toml|ya?ml|xml|html?|css|scss|js|ts|jsx|tsx|py|java|c|h|cpp|hpp|cs|go|rs|rb|php|sh|bat|ps1|sql|code|prompt|workflow)$/i;
+function apRenderChips() {
+  const box = $('#apChips'); if (!box) return;
+  const items = [
+    ...apSkills.map((s, i) => `<span class="ap-chip skill">⚡ ${esc(s.name)}<b data-k="s" data-i="${i}">✕</b></span>`),
+    ...apFiles.map((f, i) => `<span class="ap-chip">📎 ${esc(f.name)}${f.text ? '' : f.dataUrl ? '·图' : '·引用'}<b data-k="f" data-i="${i}">✕</b></span>`),
+  ];
+  box.innerHTML = items.join('');
+  box.hidden = !items.length;
+  $$('b', box).forEach(b => b.onclick = () => { if (b.dataset.k === 's') apSkills.splice(+b.dataset.i, 1); else apFiles.splice(+b.dataset.i, 1); apRenderChips(); });
+}
+async function apInflate(data) { const ds = new DecompressionStream('deflate-raw'); return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(ds)).arrayBuffer()); }
+async function apUnzip(u8) {
+  try {
+    const dv = new DataView(u8.buffer); let eocd = -1;
+    for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) return null;
+    const cnt = dv.getUint16(eocd + 10, true); let off = dv.getUint32(eocd + 16, true);
+    const dec = new TextDecoder(); const out = [];
+    for (let n = 0; n < cnt && off + 46 <= u8.length; n++) {
+      if (dv.getUint32(off, true) !== 0x02014b50) break;
+      const method = dv.getUint16(off + 10, true), csize = dv.getUint32(off + 20, true);
+      const nlen = dv.getUint16(off + 28, true), elen = dv.getUint16(off + 30, true), clen = dv.getUint16(off + 32, true);
+      const lho = dv.getUint32(off + 42, true);
+      const name = dec.decode(u8.slice(off + 46, off + 46 + nlen));
+      off += 46 + nlen + elen + clen;
+      if (name.endsWith('/') || name.startsWith('__MACOSX') || csize === 0) continue;
+      const start = lho + 30 + dv.getUint16(lho + 26, true) + dv.getUint16(lho + 28, true);
+      try { out.push({ name, text: dec.decode(method === 0 ? u8.slice(start, start + csize) : await apInflate(u8.slice(start, start + csize))) }); } catch { }
+    }
+    return out;
+  } catch { return null; }
+}
+async function apReadFile(f) {
+  if (/^image\//.test(f.type) || /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i.test(f.name)) {
+    if (f.size > 3 * 1024 * 1024) return { name: f.name, note: '（图片超过 3MB，仅引用文件名）' };
+    const dataUrl = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
+    return { name: f.name, dataUrl };
+  }
+  if (AP_TEXT_RE.test(f.name) || /^text\//.test(f.type)) {
+    const t = await f.text();
+    return { name: f.name, text: t.length > 20000 ? t.slice(0, 20000) + '\n…（内容过长已截断）' : t };
+  }
+  if (/\.zip$/i.test(f.name) && f.size < 10 * 1024 * 1024) {
+    const files = await apUnzip(new Uint8Array(await f.arrayBuffer()));
+    if (!files) return { name: f.name, note: '（压缩包解析失败）' };
+    let out = `压缩包内含 ${files.length} 个文件：\n` + files.map(x => '  ' + x.name).join('\n').slice(0, 1500);
+    for (const x of files.filter(x => AP_TEXT_RE.test(x.name)).slice(0, 6)) out += `\n--- ${x.name} ---\n${x.text.slice(0, 6000)}`;
+    return { name: f.name, text: out.slice(0, 24000) };
+  }
+  return { name: f.name, note: `（${Math.max(1, Math.round(f.size / 1024))}KB ${f.type || '文件'}，模型无法直接读取内容；可作为素材按文件名讨论，如需处理请告诉我要做什么）` };
+}
+async function apOpenMenu(q = '') {
+  if (!apOpenMenu.cache) { try { apOpenMenu.cache = (await api('/api/skills')).skills || []; } catch { apOpenMenu.cache = []; } }
+  apMenuList = apOpenMenu.cache.filter(s => !q || ((s.name || '') + (s.desc || '')).toLowerCase().includes(q.toLowerCase()));
+  apMenuIdx = 0;
+  const m = $('#apMenu');
+  if (!apMenuList.length) { m.hidden = true; return; }
+  m.innerHTML = '<div class="ap-menu-t">⚡ 加载技能（↑↓ 选择 · Enter 添加 · Esc 关闭）</div>'
+    + apMenuList.map((s, i) => `<div class="ap-menu-i ${i === 0 ? 'on' : ''}" data-i="${i}">⚡ ${esc(s.name)}${s.desc ? `<small>${esc(String(s.desc).slice(0, 46))}</small>` : ''}</div>`).join('');
+  m.hidden = false;
+  $$('.ap-menu-i', m).forEach(el => { el.onclick = () => apPickSkill(+el.dataset.i); el.onmouseenter = () => { apMenuIdx = +el.dataset.i; apMenuHi(); }; });
+}
+function apMenuHi() { $$('#apMenu .ap-menu-i').forEach((el, i) => el.classList.toggle('on', i === apMenuIdx)); }
+function apPickSkill(i) {
+  const s = apMenuList[i]; if (!s) return;
+  if (!apSkills.some(x => x.id === s.id) && apSkills.length < 3) apSkills.push({ id: s.id, name: s.name });
+  else if (apSkills.length >= 3) return toast('一次最多加载 3 个技能', 'err');
+  const ta = $('#apTa');
+  ta.value = ta.value.replace(/(^|\s)\/[^\s\/]*$/, '$1');
+  $('#apMenu').hidden = true;
+  apRenderChips(); ta.focus();
+}
+
 /* ---------------- Agent 聊天面板（右侧常驻，模型走设置 → Agent 大模型） ---------------- */
 const AP_STORE = 'studioAgentChat';
 let apMsgs = [];
@@ -1382,7 +1460,8 @@ function apMsgHtml(txt) {
 }
 function apRender() {
   const box = $('#apMsgs'); if (!box) return;
-  box.innerHTML = (apMsgs.length ? apMsgs.map((m, i) => `<div class="ap-m ${m.role === 'user' ? 'me' : 'ai'}${m.meta ? ' ap-meta' : ''}">${m.meta ? '🗜 ' : ''}${apMsgHtml(m.content)}${m.role === 'assistant' && !m.error && !m.meta ? `<button class="ap-use" data-i="${i}" title="追加到当前页面的提示词输入框">↓ 用作提示词</button>` : ''}</div>`).join('') : '<div class="ap-empty">你好，我是内置创作助手 🎨<br>写提示词、出主意、问功能都可以</div>')
+  const att = (m) => ((m.files && m.files.length) ? `<div class="ap-att">📎 ${m.files.map(esc).join(' · ')}</div>` : '') + ((m.skills && m.skills.length) ? `<div class="ap-att">⚡ 已加载技能：${m.skills.map(esc).join(' · ')}</div>` : '');
+  box.innerHTML = (apMsgs.length ? apMsgs.map((m, i) => `<div class="ap-m ${m.role === 'user' ? 'me' : 'ai'}${m.meta ? ' ap-meta' : ''}">${m.meta ? '🗜 ' : ''}${att(m)}${apMsgHtml(m.content)}${m.role === 'assistant' && !m.error && !m.meta ? `<button class="ap-use" data-i="${i}" title="追加到当前页面的提示词输入框">↓ 用作提示词</button>` : ''}</div>`).join('') : '<div class="ap-empty">你好，我是内置创作助手 🎨<br>写提示词、出主意、问功能都可以<br>📎 传文件 · 输入 / 加载技能</div>')
     + (apBusy ? '<div class="ap-m ai ap-typing">思考中…</div>' : '');
   box.scrollTop = box.scrollHeight;
   $$('.ap-use', box).forEach(b => b.onclick = () => apApply(+b.dataset.i));
@@ -1410,12 +1489,17 @@ function apApply(i) {
 async function apSend() {
   const ta = $('#apTa'); if (!ta || apBusy) return;
   const t = (ta.value || '').trim();
-  if (!t) return;
+  if (!t && !apFiles.length && !apSkills.length) return;
+  let sendText = t;
+  for (const f of apFiles) sendText += `\n\n【文件 ${f.name}】\n` + (f.text || f.note || '（图片已附上）');
+  const img = apFiles.map(f => f.dataUrl).filter(Boolean)[0] || null;
+  const skillIds = apSkills.map(s => s.id);
+  apMsgs.push({ role: 'user', content: t || '（见附件）', files: apFiles.map(f => f.name), skills: apSkills.map(s => s.name), send: sendText, img, skillIds });
+  apFiles = []; apSkills = []; apRenderChips();
   ta.value = '';
-  apMsgs.push({ role: 'user', content: t }); apSave();
   apBusy = true; apRender();
   try {
-    const r = await api('/api/chat', { method: 'POST', body: JSON.stringify({ messages: apMsgs.slice(-40) }) });
+    const r = await api('/api/chat', { method: 'POST', body: JSON.stringify({ messages: apMsgs.filter(m => !m.error).map(m => ({ role: m.role, content: m.send || m.content, img: m.img || undefined, skillIds: m.skillIds || undefined })).slice(-40) }) });
     if (r.ok && r.text) {
       if (r.compacted && r.summary) { apMsgs = [{ role: 'assistant', content: r.summary, meta: true }, ...apMsgs.slice(-4)]; toast('🗜 上下文接近上限，已自动压缩早前对话', 'ok'); }
       apMsgs.push({ role: 'assistant', content: r.text });
@@ -1437,7 +1521,34 @@ function wireAgentPanel() {
   $('#apX').onclick = () => setOpen(false);
   $('#apClear').onclick = () => { apMsgs = []; apSave(); apRender(); };
   $('#apSend').onclick = apSend;
-  $('#apTa').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); apSend(); } });
+  $('#apFile').onclick = () => $('#apFileIn').click();
+  $('#apFileIn').onchange = async () => {
+    for (const f of [...$('#apFileIn').files]) {
+      if (f.size > 15 * 1024 * 1024) { toast(`「${f.name}」超过 15MB，已跳过`, 'err'); continue; }
+      try { apFiles.push(await apReadFile(f)); } catch { toast(`「${f.name}」读取失败`, 'err'); }
+    }
+    $('#apFileIn').value = '';
+    apRenderChips();
+  };
+  $('#apSkill').onclick = () => apOpenMenu('');
+  const ta = $('#apTa');
+  ta.addEventListener('input', () => {
+    const m = ta.value.match(/(^|\s)\/([^\s\/]*)$/);
+    if (m) apOpenMenu(m[2]);
+    else $('#apMenu').hidden = true;
+  });
+  ta.addEventListener('keydown', (e) => {
+    const menu = $('#apMenu');
+    if (!menu.hidden && ['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
+      e.preventDefault();
+      if (e.key === 'Escape') { menu.hidden = true; return; }
+      if (e.key === 'Enter' || e.key === 'Tab') { apPickSkill(apMenuIdx); return; }
+      apMenuIdx = (apMenuIdx + (e.key === 'ArrowDown' ? 1 : apMenuList.length - 1)) % apMenuList.length;
+      apMenuHi();
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); apSend(); }
+  });
   api('/api/settings').then(s => {
     const el = $('#apModel');
     const act = (s.providers || []).find(p => p.active) || (s.providers || [])[0];
