@@ -719,7 +719,8 @@ function cvCloseProjMenu() { if (cvProjEl) { cvProjEl.remove(); cvProjEl = null;
 function cvProjOut(e) { if (cvProjEl && !e.target.closest('.cv-projmenu') && !e.target.closest('#cvProj')) cvCloseProjMenu(); }
 async function cvProjFlush() { clearTimeout(CV.saveTimer); try { await api('/api/canvas', { method: 'POST', body: JSON.stringify({ nodes: CV.nodes, links: CV.links, view: CV.view, seq: CV.seq }) }); } catch { } }
 async function cvProjLoad() {
-  CV.nodes = []; CV.links = []; CV.sel = null; CV.seq = 1;
+  localStorage.removeItem('cvProjId');
+  CV.nodes = []; CV.links = []; CV.groups = []; CV.sel = null; CV.seq = 1;
   await cvFetch();
   cvRenderDock(); cvSettings(null);
 }
