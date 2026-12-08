@@ -1259,17 +1259,22 @@ function renderProviders(list) {
   if (Array.isArray(list)) pvCache = list;
   const box = $('#pvList'); if (!box) return;
   if (!pvCache.length) { box.innerHTML = '<div class="pv-empty">还没有供应商——点击下方「＋ 添加供应商」接入 OpenAI 兼容 API</div>'; return; }
+  const pvSetActive = async (id) => {
+    const r = await api('/api/providers/active', { method: 'POST', body: JSON.stringify({ id }) });
+    pvCache = r.providers || []; renderProviders(); toast('已设为默认 ✓', 'ok');
+  };
   box.innerHTML = pvCache.map(a => `<div class="pv-row ${a.active ? 'on' : ''}">
-    <button class="pv-pick" data-id="${a.id}" title="${a.active ? '当前启用' : '点击启用'}">${a.active ? '●' : '○'}</button>
-    <div class="pv-info"><b>${esc(a.name)}</b><span>${esc(a.url)}${a.model ? ' · ' + esc(a.model) : (a.models && a.models.length ? ' · ' + a.models.length + ' 个模型' : '')}${a.ctx ? ' · 上下文 ' + Number(a.ctx).toLocaleString() : ''}</span></div>
+    <button class="pv-pick" data-id="${a.id}" title="${a.active ? '当前默认' : '点击设为默认'}">${a.active ? '●' : '○'}</button>
+    <div class="pv-info"><b>${esc(a.name)}${a.active ? '<span class="pv-def">默认</span>' : ''}</b><span>${esc(a.url)}${a.model ? ' · ' + esc(a.model) : (a.models && a.models.length ? ' · ' + a.models.length + ' 个模型' : '')}${a.ctx ? ' · 上下文 ' + Number(a.ctx).toLocaleString() : ''}</span></div>
+    ${a.active ? '' : '<button class="mini-btn pv-defbtn" data-id="' + a.id + '">设为默认</button>'}
     <button class="mini-btn pv-test" data-id="${a.id}">测试</button>
     <button class="mini-btn pv-edit" data-id="${a.id}">编辑</button>
     <button class="mini-btn warn pv-del" data-id="${a.id}">删除</button>
   </div>`).join('');
-  $$('.pv-pick', box).forEach(b => b.onclick = async () => {
+  $$('.pv-defbtn', box).forEach(b => b.onclick = () => pvSetActive(b.dataset.id));
+  $$('.pv-pick', box).forEach(b => b.onclick = () => {
     if (b.closest('.pv-row').classList.contains('on')) return;
-    const r = await api('/api/providers/active', { method: 'POST', body: JSON.stringify({ id: b.dataset.id }) });
-    pvCache = r.providers || []; renderProviders(); toast('已启用', 'ok');
+    pvSetActive(b.dataset.id);
   });
   $$('.pv-test', box).forEach(b => b.onclick = async () => {
     const a = pvCache.find(x => x.id === b.dataset.id); if (!a) return;
