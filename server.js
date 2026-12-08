@@ -1536,7 +1536,7 @@ const server = http.createServer(async (req, res) => {
       const ap = activeAgent();
       if (!ap) return send(res, 200, { ok: false, error: '请先在设置 → Agent 供应商里添加并启用一个大模型 API' });
       const base = normBase(ap.url);
-      let sys = '你是 Comfy Studio（本地 AI 图像/视频/音乐创作工坊，基于 ComfyUI + RTX 4090）内置的创作助手。帮助用户：写和优化画面提示词、解释 AI 创作概念、给构图与风格思路、说明工坊功能用法。用用户的语言回答，简洁自然、不用过多格式；当用户需要提示词时直接给出可复制的提示词正文。';
+      let sys = '你是 Comfy Studio（本地 AI 图像/视频/音乐创作工坊，基于 ComfyUI + RTX 4090）内置的创作助手。帮助用户：写和优化画面提示词、解释 AI 创作概念、给构图与风格思路、说明工坊功能用法。用用户的语言回答，简洁自然、不用过多格式；当给出可直接用于绘图/生成的提示词时，务必把提示词正文单独放在 \`\`\`text 代码块中（正向与负向分成两个块，负向块用 \`\`\`text negative 标注），代码块外的文字只做说明——界面会把代码块渲染成可一键「用作提示词」。';
       let acc = '';
       for (const s of loadSkills()) { const blk = `【${s.name}】${s.desc || ''}\n${String(s.content || '').slice(0, 800)}`; if (acc.length + blk.length > 5000) break; acc += (acc ? '\n\n' : '') + blk; }
       if (acc) sys += `\n\n你已学会以下技能，处理相关请求时优先运用：\n${acc}`;

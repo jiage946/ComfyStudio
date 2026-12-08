@@ -1473,11 +1473,23 @@ let apMsgs = [];
 try { apMsgs = JSON.parse(localStorage.getItem(AP_STORE) || '[]').filter(m => m && typeof m.content === 'string' && (m.role === 'user' || m.role === 'assistant')).slice(-60); } catch { }
 let apBusy = false;
 const apSave = () => { try { localStorage.setItem(AP_STORE, JSON.stringify(apMsgs.slice(-60))); } catch { } };
+function apPlainHtml(raw) {
+  const re = /```(text|prompt|提示词|正向|负向|negative|positive)?[^\n]*\n([\s\S]*?)```/g;
+  let out = '', last = 0, m;
+  while ((m = re.exec(raw))) {
+    out += esc(raw.slice(last, m.index));
+    const body = m[2].trim();
+    const label = /负|neg/i.test(m[1] || '') ? '负向提示词' : '提示词';
+    out += `<div class="ap-code"><div class="ap-code-h"><span>${label}</span><button class="ap-code-use" data-t="${encodeURIComponent(body)}">↓ 用作提示词</button></div><pre>${esc(body)}</pre></div>`;
+    last = m.index + m[0].length;
+  }
+  return out + esc(raw.slice(last));
+}
 function apMsgHtml(txt) {
   const parts = String(txt).split(/```skill\s*\n?([\s\S]*?)```/g);
   let html = '';
   for (let i = 0; i < parts.length; i++) {
-    if (i % 2 === 0) { html += esc(parts[i]); continue; }
+    if (i % 2 === 0) { html += apPlainHtml(parts[i]); continue; }
     let s = null; try { s = JSON.parse(parts[i]); } catch { }
     html += (s && s.name)
       ? `<div class="ap-skill"><b>⚡ ${esc(String(s.name).slice(0, 40))}</b>${s.desc ? `<p>${esc(String(s.desc).slice(0, 120))}</p>` : ''}<button class="ap-skill-save" data-s="${encodeURIComponent(JSON.stringify(s))}">💾 保存为技能</button></div>`
@@ -1488,10 +1500,10 @@ function apMsgHtml(txt) {
 function apRender() {
   const box = $('#apMsgs'); if (!box) return;
   const att = (m) => ((m.files && m.files.length) ? `<div class="ap-att">📎 ${m.files.map(esc).join(' · ')}</div>` : '') + ((m.skills && m.skills.length) ? `<div class="ap-att">⚡ 已加载技能：${m.skills.map(esc).join(' · ')}</div>` : '');
-  box.innerHTML = (apMsgs.length ? apMsgs.map((m, i) => `<div class="ap-m ${m.role === 'user' ? 'me' : 'ai'}${m.meta ? ' ap-meta' : ''}">${m.meta ? '🗜 ' : ''}${att(m)}${apMsgHtml(m.content)}${m.role === 'assistant' && !m.error && !m.meta ? `<button class="ap-use" data-i="${i}" title="追加到当前页面的提示词输入框">↓ 用作提示词</button>` : ''}</div>`).join('') : '<div class="ap-empty">你好，我是内置创作助手 🎨<br>写提示词、出主意、问功能都可以<br>📎 传文件 · 输入 / 加载技能</div>')
+  box.innerHTML = (apMsgs.length ? apMsgs.map((m, i) => `<div class="ap-m ${m.role === 'user' ? 'me' : 'ai'}${m.meta ? ' ap-meta' : ''}">${m.meta ? '🗜 ' : ''}${att(m)}${apMsgHtml(m.content)}</div>`).join('') : '<div class="ap-empty">你好，我是内置创作助手 🎨<br>写提示词、出主意、问功能都可以<br>📎 传文件 · 输入 / 加载技能</div>')
     + (apBusy ? '<div class="ap-m ai ap-typing">思考中…</div>' : '');
   box.scrollTop = box.scrollHeight;
-  $$('.ap-use', box).forEach(b => b.onclick = () => apApply(+b.dataset.i));
+  $$('.ap-code-use', box).forEach(b => b.onclick = () => { try { apApplyText(decodeURIComponent(b.dataset.t)); } catch { } });
   $$('.ap-skill-save', box).forEach(b => b.onclick = async () => {
     try {
       const s = JSON.parse(decodeURIComponent(b.dataset.s));
@@ -1501,9 +1513,8 @@ function apRender() {
     } catch { toast('技能数据格式有误', 'err'); }
   });
 }
-function apApply(i) {
-  const m = apMsgs[i]; if (!m) return;
-  const t = m.content.replace(/```skill[\s\S]*?```/g, '').trim();
+function apApplyText(t) {
+  t = String(t || '').trim();
   if (!t) return;
   if (location.hash.startsWith('#/canvas') && typeof CV !== 'undefined' && CV && CV.sel) {
     const n = cvNode(CV.sel);
