@@ -12,10 +12,13 @@ const crypto = require('crypto');
 let COMFY = (process.env.COMFY_URL || 'http://comfyui:8188').replace(/\/+$/, '');
 let STRATA = (process.env.STRATA_URL || '').replace(/\/+$/, '');
 let STRATA_KEY = process.env.STRATA_KEY || '';
+let AGENT = (process.env.AGENT_URL || '').replace(/\/+$/, '');
+let AGENT_KEY = process.env.AGENT_KEY || '';
+let AGENT_MODEL = process.env.AGENT_MODEL || '';
 const PORT = Number(process.env.PORT || 3000);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
-try { const sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); if (sc.comfyUrl) COMFY = String(sc.comfyUrl).replace(/\/+$/, ''); if (sc.strataUrl) STRATA = String(sc.strataUrl).replace(/\/+$/, ''); if (typeof sc.strataKey === 'string') STRATA_KEY = sc.strataKey; } catch { }
+try { const sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); if (sc.comfyUrl) COMFY = String(sc.comfyUrl).replace(/\/+$/, ''); if (sc.strataUrl) STRATA = String(sc.strataUrl).replace(/\/+$/, ''); if (typeof sc.strataKey === 'string') STRATA_KEY = sc.strataKey; if (typeof sc.agentUrl === 'string') AGENT = sc.agentUrl.trim().replace(/\/+$/, ''); if (typeof sc.agentKey === 'string') AGENT_KEY = sc.agentKey; if (typeof sc.agentModel === 'string') AGENT_MODEL = sc.agentModel.trim(); } catch { }
 const PUB = path.join(__dirname, 'public');
 const CLIENT_ID = crypto.randomUUID();
 const HISTORY_FILE = path.join(DATA_DIR, 'history.json');
@@ -1409,7 +1412,7 @@ const server = http.createServer(async (req, res) => {
     /* ---------------- 设置：ComfyUI 地址 + 功能体检 ---------------- */
     if (p === '/api/settings' && req.method === 'GET') {
       let vramMode = 'elastic', vramAssist = false; try { const sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); if (sc.vramMode === 'unload') vramMode = 'unload'; vramAssist = sc.vramAssist === true; } catch { }
-      return send(res, 200, { ok: true, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, audit: auditCache && auditCache.comfy === COMFY ? auditCache : null });
+      return send(res, 200, { ok: true, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, agentUrl: AGENT, agentKey: AGENT_KEY, agentModel: AGENT_MODEL, audit: auditCache && auditCache.comfy === COMFY ? auditCache : null });
     }
     if (p === '/api/settings/test' && req.method === 'POST') {
       const body = await readBody(req);
@@ -1432,7 +1435,10 @@ const server = http.createServer(async (req, res) => {
       const vramAssist = body?.vramAssist === true;
       if (typeof body?.strataUrl === 'string') STRATA = body.strataUrl.trim().replace(/\/+$/, '');
       if (typeof body?.strataKey === 'string') STRATA_KEY = body.strataKey.trim();
-      try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY })); } catch { }
+      if (typeof body?.agentUrl === 'string') AGENT = body.agentUrl.trim().replace(/\/+$/, '');
+      if (typeof body?.agentKey === 'string') AGENT_KEY = body.agentKey.trim();
+      if (typeof body?.agentModel === 'string') AGENT_MODEL = body.agentModel.trim();
+      try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, agentUrl: AGENT, agentKey: AGENT_KEY, agentModel: AGENT_MODEL })); } catch { }
       auditCache = null;
       try { if (ws) ws.close(); } catch { } // 触发重连到新地址
       const audit = await runAudit();
@@ -1445,6 +1451,26 @@ const server = http.createServer(async (req, res) => {
     }
     /* 大模型（Strata）显存切换：check 检测 / free 让位给 ComfyUI / take 收回。
        reserve_mib 语义 = 为其它程序留出的空闲显存 MiB（0 = 引擎全部收回） */
+    /* ---------------- 提示词优化：优先用设置里的 Agent 大模型，未配置则回退显存联动的大模型 ---------------- */
+    if (p === '/api/polish' && req.method === 'POST') {
+      const body = await readBody(req);
+      const text = String(body?.text || '').trim();
+      if (!text) return send(res, 200, { ok: false, error: '先写点内容再优化' });
+      const base = AGENT || STRATA;
+      const key = AGENT ? AGENT_KEY : STRATA_KEY;
+      if (!base) return send(res, 200, { ok: false, error: '请先在设置 → Agent 大模型里配置 API 地址' });
+      const sys = '你是 AI 绘画/视频生成的提示词优化助手。把用户输入改写为更出色的画面提示词：保留主体与原意，补充镜头、光线、构图、风格、质感与氛围细节；跟随用户使用的语言（中文进中文出，英文进英文出）；直接输出优化后的提示词本身，不要解释、不要引号、不要前缀或编号，总长度不超过 150 字。';
+      try {
+        const r = await req2(`${base}/v1/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}) },
+          body: JSON.stringify({ model: AGENT_MODEL || 'auto', messages: [{ role: 'system', content: sys }, { role: 'user', content: text }], max_tokens: 600, temperature: 0.8 }),
+        }, 300000);
+        const out = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content;
+        if (r.status !== 200 || !out) return send(res, 200, { ok: false, error: `大模型调用失败（${r.status}${r.json && r.json.error && r.json.error.message ? '：' + r.json.error.message : ''}）` });
+        return send(res, 200, { ok: true, text: String(out).trim() });
+      } catch (e) { return send(res, 200, { ok: false, error: '大模型无响应：' + e.message }); }
+    }
     if (p === '/api/vram' && req.method === 'POST') {
       const body = await readBody(req);
       const act = body?.action;

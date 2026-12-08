@@ -6,7 +6,7 @@
 <title>Comfy Studio · AI 创作工坊</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎨</text></svg>">
 <style>[hidden]{display:none!important}</style>
-<link rel="stylesheet" href="/style.css?v=63">
+<link rel="stylesheet" href="/style.css?v=66">
 </head>
 <body>
 <div class="bg-glow"></div>
@@ -55,6 +55,12 @@
         <input id="setUrl" type="text" placeholder="http://127.0.0.1:8188" spellcheck="false">
         <button class="btn ghost sm" id="setTest">🔌 测试连接</button>
       </div>
+      <label class="set-lab">🤖 Agent 大模型 <small style="color:var(--tx3)">OpenAI 兼容 API · 用于「✨ 提示词优化」；留空则复用下方显存联动的大模型</small></label>
+      <div class="set-row">
+        <input id="setAgent" class="set-url" placeholder="API 地址，如 https://api.deepseek.com（留空=用本地大模型）" spellcheck="false">
+        <input id="setAgentKey" class="set-url" type="password" placeholder="API key（可选）" spellcheck="false">
+        <input id="setAgentModel" class="set-url" placeholder="模型名，如 deepseek-chat（可留空）" spellcheck="false">
+      </div>
       <label class="set-lab">显存联动（大模型与 ComfyUI 共用这张显卡时开启）</label>
       <label class="set-switch"><input type="checkbox" id="setAssist"><span class="sw"></span><span>开启后显示「清显存 / 收回显存」按钮，运行时自动让位腾显存；大模型用远程 API 就不用开</span></label>
       <div id="setVramWrap">
@@ -95,7 +101,7 @@
 
 <div class="toasts" id="toasts"></div>
 
-<script src="/app.js?v=63"></script>
-<script src="/canvas.js?v=63"></script>
+<script src="/app.js?v=66"></script>
+<script src="/canvas.js?v=66"></script>
 </body>
 </html>

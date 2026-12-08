@@ -228,6 +228,7 @@ function renderStudio() {
         ${showPrompt ? `
         <div class="field"><label>${f.kind === 'svd' ? '提示词（SVD 不读文本，可留空）' : esc(f.promptLabel || '提示词')}</label>
           <textarea id="prompt" placeholder="${esc(f.promptPlaceholder || '用文字描述你想生成的画面，中英文皆可…')}">${esc(F.prompt)}</textarea>
+          <button type="button" class="btn ghost sm polish-btn" id="polishBtn" title="用大模型润色 / 丰富当前提示词（模型在设置 → Agent 大模型配置）">✨ 优化提示词</button>
         </div>` : ''}
 
         ${f.lyrics ? `
@@ -582,6 +583,18 @@ function wireForm(f) {
 
   $('#backHome').onclick = () => location.hash = '/';
   on('prompt', 'input', e => set('prompt', e.target.value));
+  on('polishBtn', 'click', async () => {
+    const ta = $('#prompt'); if (!ta) return;
+    const t = (ta.value || '').trim();
+    if (!t) return toast('先写点内容再优化 ✍️', 'err');
+    const btn = $('#polishBtn'); btn.disabled = true; btn.textContent = '✨ 优化中…';
+    try {
+      const r = await api('/api/polish', { method: 'POST', body: JSON.stringify({ text: t }) });
+      if (r.ok && r.text) { ta.value = r.text; set('prompt', r.text); toast('✨ 提示词已优化', 'ok'); }
+      else toast('优化失败：' + (r.error || '未知错误'), 'err');
+    } catch (e) { toast('优化失败：' + e.message, 'err'); }
+    btn.disabled = false; btn.textContent = '✨ 优化提示词';
+  });
   on('negative', 'input', e => set('negative', e.target.value));
   on('model', 'change', e => set('model', e.target.value));
   on('frames', 'change', e => set('frames', +e.target.value));
@@ -1212,13 +1225,14 @@ function openSettings() {
   const seg = $('#setMode'), tip = $('#setModeTip');
   const assist = $('#setAssist'), vwrap = $('#setVramWrap');
   const stUrl = $('#setStrata'), stKey = $('#setStrataKey');
+  const agUrl = $('#setAgent'), agKey = $('#setAgentKey'), agModel = $('#setAgentModel');
   const setAssist = (on) => { assist.checked = on; vwrap.style.display = on ? '' : 'none'; };
   setAssist(false);
   assist.onchange = () => { vwrap.style.display = assist.checked ? '' : 'none'; };
   const MODE_TIP = { elastic: '收缩专家缓存、大模型保持在线：空闲约 14GB，生成期间聊天仍可用（稍慢）', unload: '整个卸载大模型：ComfyUI 独占几乎全部 24GB；生成期间聊天离线，生成完点顶栏「收回显存」重新加载（约 1 分钟）' };
   const setMode = (mo) => { seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === mo)); seg.dataset.mode = mo; tip.textContent = MODE_TIP[mo]; };
   setMode('elastic');
-  api('/api/settings').then(s => { inp.value = s.comfyUrl || ''; stUrl.value = s.strataUrl || ''; stKey.value = s.strataKey || ''; setAssist(!!s.vramAssist); setMode(s.vramMode || 'elastic'); out.innerHTML = setAuditHtml(s.audit); save.disabled = false; }).catch(() => { });
+  api('/api/settings').then(s => { inp.value = s.comfyUrl || ''; stUrl.value = s.strataUrl || ''; stKey.value = s.strataKey || ''; agUrl.value = s.agentUrl || ''; agKey.value = s.agentKey || ''; agModel.value = s.agentModel || ''; setAssist(!!s.vramAssist); setMode(s.vramMode || 'elastic'); out.innerHTML = setAuditHtml(s.audit); save.disabled = false; }).catch(() => { });
   seg.onclick = (e) => { const b = e.target.closest('button[data-m]'); if (b) setMode(b.dataset.m); };
   $('#setTest').onclick = async () => {
     out.innerHTML = '<span class="set-dim">测试中…</span>';
@@ -1231,7 +1245,7 @@ function openSettings() {
   save.onclick = async () => {
     save.disabled = true; save.textContent = '保存并体检中…';
     try {
-      const r = await api('/api/settings', { method: 'POST', body: JSON.stringify({ comfyUrl: inp.value, vramMode: seg.dataset.mode || 'elastic', vramAssist: assist.checked, strataUrl: stUrl.value.trim(), strataKey: stKey.value.trim() }) });
+      const r = await api('/api/settings', { method: 'POST', body: JSON.stringify({ comfyUrl: inp.value, vramMode: seg.dataset.mode || 'elastic', vramAssist: assist.checked, strataUrl: stUrl.value.trim(), strataKey: stKey.value.trim(), agentUrl: agUrl.value.trim(), agentKey: agKey.value.trim(), agentModel: agModel.value.trim() }) });
       if (r.ok) {
         const badN = r.audit && r.audit.ok ? Object.values(r.audit.features).filter(x => x.ok === false).length : 0;
         toast(`✅ 设置已保存${badN ? '：' + badN + ' 个功能因缺模型/节点已隐藏' : ''}`, 'ok');
