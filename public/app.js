@@ -1261,7 +1261,7 @@ function renderProviders(list) {
   if (!pvCache.length) { box.innerHTML = '<div class="pv-empty">还没有供应商——点击下方「＋ 添加供应商」接入 OpenAI 兼容 API</div>'; return; }
   box.innerHTML = pvCache.map(a => `<div class="pv-row ${a.active ? 'on' : ''}">
     <button class="pv-pick" data-id="${a.id}" title="${a.active ? '当前启用' : '点击启用'}">${a.active ? '●' : '○'}</button>
-    <div class="pv-info"><b>${esc(a.name)}</b><span>${esc(a.url)}${a.model ? ' · ' + esc(a.model) : (a.models && a.models.length ? ' · ' + a.models.length + ' 个模型' : '')}</span></div>
+    <div class="pv-info"><b>${esc(a.name)}</b><span>${esc(a.url)}${a.model ? ' · ' + esc(a.model) : (a.models && a.models.length ? ' · ' + a.models.length + ' 个模型' : '')}${a.ctx ? ' · 上下文 ' + Number(a.ctx).toLocaleString() : ''}</span></div>
     <button class="mini-btn pv-test" data-id="${a.id}">测试</button>
     <button class="mini-btn pv-edit" data-id="${a.id}">编辑</button>
     <button class="mini-btn warn pv-del" data-id="${a.id}">删除</button>
@@ -1293,6 +1293,7 @@ function pvForm(a) {
     <label>API 地址</label><input id="pvUrl" placeholder="https://api.deepseek.com 或 http://127.0.0.1:11434/v1" spellcheck="false" value="${esc(a?.url || '')}">
     <label>API Key（仅存本机）</label><input id="pvKey" type="password" placeholder="sk-…（本地服务可不填）" spellcheck="false" value="${esc(a?.key || '')}">
     <label>模型名 <small style="color:var(--tx3)">可留空自动选择；可先「测试连接」从列表点选</small></label><input id="pvModel" placeholder="auto" spellcheck="false" value="${esc(a?.model || '')}">
+    <label>最大上下文（tokens）<small style="color:var(--tx3)">测试连接自动获取；聊天达到 90% 自动压缩，未知留空按 12000</small></label><input id="pvCtx" type="number" min="2048" step="1024" placeholder="自动探测，如 32768" value="${a?.ctx ? esc(String(a.ctx)) : ''}">
     <div class="pv-models" id="pvModels"></div>
     <div class="sk-btns"><button class="btn ghost sm" id="pvTestBtn">🔌 测试连接</button><span style="flex:1"></span><button class="btn ghost sm" id="pvCancel">取消</button><button class="btn primary sm" id="pvOk">保存</button></div></div>`;
   document.body.appendChild(ov);
@@ -1306,13 +1307,14 @@ function pvForm(a) {
     const box = ov.querySelector('#pvModels');
     if (!r.ok) { box.innerHTML = `<span class="pv-bad">✗ ${esc(r.error)}</span>`; ov._models = null; return; }
     ov._models = r.models;
+    if (r.ctx) { ov.querySelector('#pvCtx').value = r.ctx; }
     box.innerHTML = r.models.length
-      ? `<span class="pv-good">✓ 可用 ${r.models.length} 个模型，点击选择：</span>` + r.models.map(m => `<button class="pv-m-chip" data-m="${esc(m)}">${esc(m)}</button>`).join('')
-      : '<span class="pv-good">✓ 连接成功（无模型列表，可直接保存）</span>';
+      ? `<span class="pv-good">✓ 可用 ${r.models.length} 个模型${r.ctx ? ' · 上下文 ' + Number(r.ctx).toLocaleString() : ''}，点击选择：</span>` + r.models.map(m => `<button class="pv-m-chip" data-m="${esc(m)}">${esc(m)}</button>`).join('')
+      : `<span class="pv-good">✓ 连接成功${r.ctx ? ' · 上下文 ' + Number(r.ctx).toLocaleString() : ''}（无模型列表，可直接保存）</span>`;
     $$('.pv-m-chip', box).forEach(c => c.onclick = () => { ov.querySelector('#pvModel').value = c.dataset.m; });
   };
   ov.querySelector('#pvOk').onclick = async () => {
-    const body = { id: a?.id, name: ov.querySelector('#pvName').value, url: ov.querySelector('#pvUrl').value, key: ov.querySelector('#pvKey').value, model: ov.querySelector('#pvModel').value, models: ov._models || a?.models || [] };
+    const body = { id: a?.id, name: ov.querySelector('#pvName').value, url: ov.querySelector('#pvUrl').value, key: ov.querySelector('#pvKey').value, model: ov.querySelector('#pvModel').value, ctx: Number(ov.querySelector('#pvCtx').value) || 0, models: ov._models || a?.models || [] };
     const r = await api('/api/providers', { method: 'POST', body: JSON.stringify(body) });
     if (r.ok) { toast('供应商已保存 ✓', 'ok'); close(); pvCache = r.providers || []; renderProviders(); }
     else toast(r.error || '保存失败', 'err');

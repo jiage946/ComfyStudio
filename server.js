@@ -1469,14 +1469,19 @@ const server = http.createServer(async (req, res) => {
         const r = await req2(base + '/v1/models', { method: 'GET', headers: body?.key ? { Authorization: 'Bearer ' + String(body.key).trim() } : {} }, 15000);
         if (r.status !== 200) return send(res, 200, { ok: false, error: 'HTTP ' + r.status + (r.json && r.json.error && r.json.error.message ? '：' + r.json.error.message : '') });
         const models = Array.isArray(r.json && r.json.data) ? r.json.data.map(m => m && m.id).filter(Boolean) : [];
-        return send(res, 200, { ok: true, models });
+        /* 尽力自动探测模型最大上下文：模型条目元数据 → llama.cpp /props */
+        let ctx = null;
+        const m0 = (Array.isArray(r.json && r.json.data) ? r.json.data : []).find(x => x && x.id === String(body?.model || '')) || (r.json && r.json.data && r.json.data[0]) || {};
+        ctx = Number(m0.max_model_len || m0.context_length || m0.max_context_length || (m0.limit && m0.limit.context) || 0) || null;
+        if (!ctx) { try { const p = await req2(base + '/props', { method: 'GET', headers: body?.key ? { Authorization: 'Bearer ' + String(body.key).trim() } : {} }, 8000); const n = p.json && ((p.json.default_generation_settings && p.json.default_generation_settings.n_ctx) || p.json.n_ctx); ctx = Number(n) > 0 ? Number(n) : null; } catch { } }
+        return send(res, 200, { ok: true, models, ctx });
       } catch (e) { return send(res, 200, { ok: false, error: '无法连接：' + e.message }); }
     }
     if (p === '/api/providers' && req.method === 'POST') {
       const body = await readBody(req);
       const url = normBase(body?.url);
       if (!/^https?:\/\/[^/]+/.test(url)) return send(res, 200, { ok: false, error: '地址格式应为 http(s)://…（可带 /v1）' });
-      const pv = { id: String(body?.id || 'pv' + Date.now().toString(36)), name: String(body?.name || '').trim().slice(0, 30) || new URL(url).hostname, url, key: String(body?.key || '').trim(), model: String(body?.model || '').trim(), models: Array.isArray(body?.models) ? body.models.slice(0, 50) : [], active: AGENTS.length === 0 };
+      const pv = { id: String(body?.id || 'pv' + Date.now().toString(36)), name: String(body?.name || '').trim().slice(0, 30) || new URL(url).hostname, url, key: String(body?.key || '').trim(), model: String(body?.model || '').trim(), ctx: Number(body?.ctx) > 0 ? Number(body.ctx) : 0, models: Array.isArray(body?.models) ? body.models.slice(0, 50) : [], active: AGENTS.length === 0 };
       const i = AGENTS.findIndex(a => a.id === pv.id);
       if (i >= 0) pv.active = AGENTS[i].active || AGENTS.length === 1, AGENTS[i] = pv; else AGENTS.push(pv);
       persistProviders();
@@ -1530,8 +1535,8 @@ const server = http.createServer(async (req, res) => {
       for (const s of loadSkills()) { const blk = `【${s.name}】${s.desc || ''}\n${String(s.content || '').slice(0, 800)}`; if (acc.length + blk.length > 5000) break; acc += (acc ? '\n\n' : '') + blk; }
       if (acc) sys += `\n\n你已学会以下技能，处理相关请求时优先运用：\n${acc}`;
       sys += '\n\n当用户希望把某个做法、配方或提示词模板保存为「技能」时，输出一个 ```skill 围栏代码块，内容为 JSON：{"name":"技能名","desc":"一句话说明","content":"具体做法/模板"}，并告诉用户点卡片上的保存按钮即可存入技能库；普通对话不要输出该代码块。';
-      /* 上下文超过预算 90% → 自动把旧对话压缩成摘要，仅保留最近 4 条原文 */
-      const CTX_BUDGET = 12000;
+      /* 上下文超过预算 90% → 自动把旧对话压缩成摘要，仅保留最近 4 条原文（预算=供应商上下文长度，未知按 12000） */
+      const CTX_BUDGET = Number(ap.ctx) > 0 ? Number(ap.ctx) : 12000;
       let ctxMsgs = msgs;
       let summary = null;
       if (msgs.reduce((n, m) => n + m.content.length, 0) > CTX_BUDGET * 0.9 && msgs.length > 4) {
