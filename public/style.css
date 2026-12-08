@@ -605,3 +605,4 @@ main:has(.cv-wrap) { max-width: none; padding: 0; }
 .pv-bad { color: var(--err, #ff6b6b); font-size: 11.5px; }
 .pv-m-chip { background: var(--card2); border: 1px solid var(--line); border-radius: 7px; color: var(--tx2); font-size: 11px; padding: 3px 9px; cursor: pointer; }
 .pv-m-chip:hover { border-color: var(--acc); color: #fff; }
+.ap-m.ap-meta { align-self: stretch; max-width: 100%; background: rgba(124, 108, 255, .07); border-left: 2px solid var(--acc); color: var(--tx2); font-size: 11.5px; }

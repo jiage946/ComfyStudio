@@ -1380,7 +1380,7 @@ function apMsgHtml(txt) {
 }
 function apRender() {
   const box = $('#apMsgs'); if (!box) return;
-  box.innerHTML = (apMsgs.length ? apMsgs.map((m, i) => `<div class="ap-m ${m.role === 'user' ? 'me' : 'ai'}">${apMsgHtml(m.content)}${m.role === 'assistant' && !m.error ? `<button class="ap-use" data-i="${i}" title="追加到当前页面的提示词输入框">↓ 用作提示词</button>` : ''}</div>`).join('') : '<div class="ap-empty">你好，我是内置创作助手 🎨<br>写提示词、出主意、问功能都可以</div>')
+  box.innerHTML = (apMsgs.length ? apMsgs.map((m, i) => `<div class="ap-m ${m.role === 'user' ? 'me' : 'ai'}${m.meta ? ' ap-meta' : ''}">${m.meta ? '🗜 ' : ''}${apMsgHtml(m.content)}${m.role === 'assistant' && !m.error && !m.meta ? `<button class="ap-use" data-i="${i}" title="追加到当前页面的提示词输入框">↓ 用作提示词</button>` : ''}</div>`).join('') : '<div class="ap-empty">你好，我是内置创作助手 🎨<br>写提示词、出主意、问功能都可以</div>')
     + (apBusy ? '<div class="ap-m ai ap-typing">思考中…</div>' : '');
   box.scrollTop = box.scrollHeight;
   $$('.ap-use', box).forEach(b => b.onclick = () => apApply(+b.dataset.i));
@@ -1413,8 +1413,12 @@ async function apSend() {
   apMsgs.push({ role: 'user', content: t }); apSave();
   apBusy = true; apRender();
   try {
-    const r = await api('/api/chat', { method: 'POST', body: JSON.stringify({ messages: apMsgs.slice(-12) }) });
-    apMsgs.push(r.ok && r.text ? { role: 'assistant', content: r.text } : { role: 'assistant', content: '⚠️ ' + (r.error || '调用失败'), error: true });
+    const r = await api('/api/chat', { method: 'POST', body: JSON.stringify({ messages: apMsgs.slice(-40) }) });
+    if (r.ok && r.text) {
+      if (r.compacted && r.summary) { apMsgs = [{ role: 'assistant', content: r.summary, meta: true }, ...apMsgs.slice(-4)]; toast('🗜 上下文接近上限，已自动压缩早前对话', 'ok'); }
+      apMsgs.push({ role: 'assistant', content: r.text });
+    }
+    else apMsgs.push({ role: 'assistant', content: '⚠️ ' + (r.error || '调用失败'), error: true });
   } catch (e) { apMsgs.push({ role: 'assistant', content: '⚠️ ' + e.message, error: true }); }
   apBusy = false; apSave(); apRender();
 }

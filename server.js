@@ -1520,7 +1520,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const msgs = (Array.isArray(body?.messages) ? body.messages : [])
         .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
-        .slice(-12).map(m => ({ role: m.role, content: m.content.slice(0, 4000) }));
+        .slice(-40).map(m => ({ role: m.role, content: m.content.slice(0, 4000) }));
       if (!msgs.length || msgs[msgs.length - 1].role !== 'user') return send(res, 200, { ok: false, error: '没有收到消息' });
       const ap = activeAgent();
       if (!ap) return send(res, 200, { ok: false, error: '请先在设置 → Agent 供应商里添加并启用一个大模型 API' });
@@ -1530,15 +1530,31 @@ const server = http.createServer(async (req, res) => {
       for (const s of loadSkills()) { const blk = `【${s.name}】${s.desc || ''}\n${String(s.content || '').slice(0, 800)}`; if (acc.length + blk.length > 5000) break; acc += (acc ? '\n\n' : '') + blk; }
       if (acc) sys += `\n\n你已学会以下技能，处理相关请求时优先运用：\n${acc}`;
       sys += '\n\n当用户希望把某个做法、配方或提示词模板保存为「技能」时，输出一个 ```skill 围栏代码块，内容为 JSON：{"name":"技能名","desc":"一句话说明","content":"具体做法/模板"}，并告诉用户点卡片上的保存按钮即可存入技能库；普通对话不要输出该代码块。';
+      /* 上下文超过预算 90% → 自动把旧对话压缩成摘要，仅保留最近 4 条原文 */
+      const CTX_BUDGET = 12000;
+      let ctxMsgs = msgs;
+      let summary = null;
+      if (msgs.reduce((n, m) => n + m.content.length, 0) > CTX_BUDGET * 0.9 && msgs.length > 4) {
+        const convo = msgs.slice(0, -4).map(m => (m.role === 'user' ? '用户：' : '助手：') + m.content.slice(0, 1500)).join('\n').slice(0, 12000);
+        try {
+          const r2 = await req2(`${base}/v1/chat/completions`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...(ap.key ? { Authorization: 'Bearer ' + ap.key } : {}) },
+            body: JSON.stringify({ model: ap.model || 'auto', messages: [{ role: 'system', content: '把下面的对话压缩成简洁摘要（250 字以内），必须保留：用户的偏好与已确定的决定、关键创作内容（提示词原文、参数、风格）、未完成事项。直接输出摘要正文。' }, { role: 'user', content: convo }], max_tokens: 500, temperature: 0.3 }),
+          }, 300000);
+          const s = r2.json && r2.json.choices && r2.json.choices[0] && r2.json.choices[0].message && r2.json.choices[0].message.content;
+          if (r2.status === 200 && s) { summary = String(s).trim(); ctxMsgs = [{ role: 'assistant', content: '【此前对话摘要】' + summary }, ...msgs.slice(-4)]; }
+        } catch { /* 压缩失败按原文继续 */ }
+      }
       try {
         const r = await req2(`${base}/v1/chat/completions`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...(ap.key ? { Authorization: 'Bearer ' + ap.key } : {}) },
-          body: JSON.stringify({ model: ap.model || 'auto', messages: [{ role: 'system', content: sys }, ...msgs], max_tokens: 1200, temperature: 0.8 }),
+          body: JSON.stringify({ model: ap.model || 'auto', messages: [{ role: 'system', content: sys }, ...ctxMsgs], max_tokens: 1200, temperature: 0.8 }),
         }, 300000);
         const out = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content;
         if (r.status !== 200 || !out) return send(res, 200, { ok: false, error: `大模型调用失败（${r.status}${r.json && r.json.error && r.json.error.message ? '：' + r.json.error.message : ''}）` });
-        return send(res, 200, { ok: true, text: String(out).trim() });
+        return send(res, 200, { ok: true, text: String(out).trim(), compacted: !!summary, summary });
       } catch (e) { return send(res, 200, { ok: false, error: '大模型无响应：' + e.message }); }
     }
     if (p === '/api/vram' && req.method === 'POST') {
