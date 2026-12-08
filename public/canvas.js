@@ -4,7 +4,9 @@
 const CV = { nodes: [], links: [], view: { x: 80, y: 60, z: 1 }, seq: 1, loaded: false, alive: false, saveTimer: null, fetching: false, sel: null };
 /* 顶栏实际高度 → CSS 变量，画布高度 = 100dvh - 顶栏 */
 { const tb = document.querySelector('.topbar'); const setTb = () => tb && document.documentElement.style.setProperty('--tb-h', tb.offsetHeight + 'px'); setTb(); addEventListener('resize', setTb); }
-const cvFeat = (id) => (state.features || []).find(f => f.id === id);
+const cvFeat = (id) => id === '_agent_text' ? AGENT_FEAT : (state.features || []).find(f => f.id === id);
+/* 内置节点：Agent 生成文本（不走 ComfyUI，走设置里的默认供应商） */
+const AGENT_FEAT = { id: '_agent_text', title: 'Agent 文本', desc: '用 Agent 大模型写提示词、文案、创意，输出可连线到任何节点的提示词', icon: '🤖', cat: 'text', kind: 'agent_text', inputs: {} };
 const cvNode = (id) => CV.nodes.find(n => n.id === id);
 const CV_COLORS = { image: '#7aa2ff', video: '#b78aff', audio: '#4ecdc4', text: '#ffd166' };
 const CV_W = 270;
@@ -37,6 +39,7 @@ async function cvFetch() {
 /* ---------------- 端口 / 参数 ---------------- */
 function cvSlots(n) {
   const f = cvFeat(n.feat); const s = [];
+  if (f.kind === 'agent_text') return [];
   if (f.kind === 'compare') return [
     { slot: 'image', type: 'image', label: '图 A（左）' },
     { slot: 'image2', type: 'image', label: '图 B（右）' },
@@ -51,6 +54,7 @@ function cvSlots(n) {
 }
 const cvPrimary = (n) => ['video', 'image', 'audio', 'text'].find(k => (n.out || []).some(r => r.kind === k));
 function cvExpect(f) {
+  if (f.kind === 'agent_text') return '文本';
   if (['describe', 'tagger'].includes(f.kind)) return '文本';
   if (f.cat === 'video') return '视频';
   if (f.cat === 'audio') return '音频';
@@ -155,7 +159,7 @@ function cvPreviewHtml(n) {
   if (r.kind === 'image') return `<img class="cv-prev" src="${fileUrl(r)}" alt="" onload="cvFitCard(this)">`;
   if (r.kind === 'video') return `<video class="cv-prev" src="${fileUrl(r)}" muted preload="metadata" onloadedmetadata="cvFitCard(this)"></video>`;
   if (r.kind === 'audio') return `<div class="cv-audio"><span>🎵</span><audio controls preload="metadata" src="${fileUrl(r)}"></audio></div>`;
-  return `<div class="cv-textout">${esc((r.content || '').slice(0, 500))}</div>`;
+  if (r.kind === 'text') return `<div class="cv-textout">${esc((r.content || '').slice(0, 800))}</div>`;
 }
 function cvFitCard(el) {
   const card = el.closest('.cv-card'); if (!card) return;
@@ -180,11 +184,11 @@ function cvComposerHtml(n) {
     if (n.uploads[s.slot]?.name) return `<div class="cv-slot" data-slot="${s.slot}" data-type="${s.type}" title="${esc(s.label)}">${s.type === 'image' ? `<img src="${inputUrl(n.uploads[s.slot].name)}">` : s.type === 'audio' ? '🎵' : '🎬'}<button class="cv-slot-x" data-xslot="${s.slot}">✕</button></div>`;
     return `<div class="cv-slot add" data-slot="${s.slot}" data-type="${s.type}" title="点击上传${esc(s.label)}，或从上游 ● 拖线接入"><span>＋</span></div>`;
   }).join('');
-  const promptChip = NO_PROMPT.includes(f.kind) ? ''
+  const promptChip = (NO_PROMPT.includes(f.kind) || f.kind === 'agent_text') ? ''
     : pl
     ? `<div class="cv-slot text link" data-slot="prompt" style="border-color:${CV_COLORS.text}" title="提示词来自上游">📝 ${srcName(pl)}</div>`
     : `<div class="cv-slot text" title="可从文本节点的 ● 拖线接入">📝 提示词</div>`;
-  const ph = f.lyrics ? '描述音乐风格…' : NO_PROMPT.includes(f.kind) ? '（该功能无需提示词）' : '描述要生成的内容…';
+  const ph = f.kind === 'agent_text' ? '让 Agent 写什么？如：写一段雨夜赛博朋克人像的绘图提示词…' : f.lyrics ? '描述音乐风格…' : NO_PROMPT.includes(f.kind) ? '（该功能无需提示词）' : '描述要生成的内容…';
   const promptTa = NO_PROMPT.includes(f.kind) ? '' : `<textarea class="cv-cp-ta" data-k="prompt" rows="3" placeholder="${esc(ph)}" ${pl ? 'disabled title="已由上游文本连线提供"' : ''}>${esc(pl ? '🔗 使用上游文本输出' : (cvParam(n, 'prompt') || ''))}</textarea>`;
   return `
   <div class="cv-composer">
@@ -212,7 +216,7 @@ function cvNodeHtml(n) {
   const sel = CV.sel === n.id;
   const prim = cvPrimary(n);
   const r = prim ? (n.out || []).find(x => x.kind === prim) : null;
-  const w = +cvParam(n, 'w') || 1024, h = +cvParam(n, 'h') || 1024;
+  const w = f.kind === 'agent_text' ? 520 : +cvParam(n, 'w') || 1024, h = f.kind === 'agent_text' ? 400 : +cvParam(n, 'h') || 1024;
   const sc = Math.min(CV_W / w, 470 / h, 1.6);
   const cardW = Math.round(w * sc), cardH = Math.round(h * sc);
   const st = n.status === 'run' ? '<span class="cv-ts run">运行中…</span>' : n.status === 'err' ? `<span class="cv-ts err" title="${esc(n.err || '')}">失败</span>` : n.status === 'done' ? '<span class="cv-ts ok">✓</span>' : '';
@@ -302,8 +306,24 @@ function cvFirstFreeSlot(targetN, type) { return cvSlots(targetN).find(s => s.ty
 
 /* ---------------- 运行 ---------------- */
 async function cvRun(n) {
-  if (cvFeat(n.feat)?.kind === 'compare') { toast('对比节点不用运行：连入两张图即可', 'ok'); return; }
-  const f = cvFeat(n.feat); if (!f) return;
+  const f0 = cvFeat(n.feat);
+  if (f0?.kind === 'agent_text') {
+    let q = String((n.params.prompt) || '').trim();
+    const pl0 = cvLinked(n.id, 'prompt');
+    if (pl0) { const t = (cvNode(pl0.from.node)?.out || []).find(r => r.kind === 'text'); if (t?.content) q = `【参考素材】\n${String(t.content).slice(0, 3000)}\n\n【要求】\n${q || '基于参考素材进行创作改写'}`; }
+    if (!q) { toast('先在输入框告诉 Agent 要写什么', 'err'); return; }
+    n.tok = (n.tok || 0) + 1; n.status = 'run'; n.err = '';
+    cvRenderOne(n); cvSave();
+    try {
+      const r = await api('/api/chat', { method: 'POST', body: JSON.stringify({ messages: [{ role: 'user', content: q.slice(0, 4000) }] }) });
+      if (!r.ok || !r.text) throw new Error(r.error || '生成失败');
+      n.out = [{ kind: 'text', content: String(r.text).replace(/```skill[\s\S]*?```/g, '').trim() || String(r.text) }]; n.status = 'done';
+    } catch (e) { n.status = 'err'; n.err = e.message; }
+    cvRenderOne(n); cvSave();
+    return;
+  }
+  if (f0?.kind === 'compare') { toast('对比节点不用运行：连入两张图即可', 'ok'); return; }
+  const f = f0; if (!f) return;
   if (f.inputs?.mask) { toast('该功能需要蒙版，请用卡片模式', 'err'); return; }
   const p = { ...defaultForm(f), ...n.params };
   const pl = cvLinked(n.id, 'prompt');
@@ -626,9 +646,10 @@ function cvPicker(wx, wy) {
   cvPickEl = document.createElement('div');
   cvPickEl.className = 'cv-pickmodal';
   let cat = null, qy = '';
-  const catName = (c) => esc(state.cats.find(x => x.id === c)?.name || (c === 'util' ? '工具' : c));
+  const catName = (c) => esc(state.cats.find(x => x.id === c)?.name || (c === 'util' ? '工具' : c === 'text' ? '文本' : c));
+  const allFeats = () => [...(state.features || []).filter(featOk), AGENT_FEAT];
   const list = () => {
-    const fs = state.features.filter(f => featOk(f) && f.cat === cat && (!qy || (f.title + ' ' + (f.desc || '') + ' ' + f.id).toLowerCase().includes(qy.toLowerCase())));
+    const fs = allFeats().filter(f => f.cat === cat && (!qy || (f.title + ' ' + (f.desc || '') + ' ' + f.id).toLowerCase().includes(qy.toLowerCase())));
     cvPickEl.querySelector('.cv-pk-list').innerHTML = fs.map(f => `<div class="cv-pk-item" data-f="${f.id}"><span class="cv-pk-ic">${f.icon || '🧩'}</span><div><b>${esc(f.title)}</b><small>${esc((f.desc || '').slice(0, 30))}</small></div>${f.inputs?.mask ? '<i class="cv-pk-mask">蒙版</i>' : ''}</div>`).join('') || '<div class="cv-pk-empty">没有匹配的功能</div>';
     $$('.cv-pk-item', cvPickEl).forEach(it => it.onclick = () => {
       CV.nodes.push({ id: 'n' + (CV.seq++), feat: it.dataset.f, x: wx, y: wy, params: {}, uploads: {}, out: [], status: 'idle' });
@@ -638,8 +659,9 @@ function cvPicker(wx, wy) {
   };
   const tabs = () => {
     const cats = [];
-    state.features.forEach(f => { if (featOk(f) && !cats.includes(f.cat)) cats.push(f.cat); });
-    cats.sort((a, b) => (a === 'util' ? 1 : 0) - (b === 'util' ? 1 : 0));
+    allFeats().forEach(f => { if (!cats.includes(f.cat)) cats.push(f.cat); });
+    const rank = (c) => c === 'util' ? 2 : c === 'text' ? 1 : 0;
+    cats.sort((a, b) => rank(a) - rank(b));
     if (!cat || !cats.includes(cat)) cat = cats[0];
     cvPickEl.querySelector('.cv-pk-tabs').innerHTML = cats.map(c => `<button class="cv-pk-tab${cat === c ? ' on' : ''}" data-c="${esc(c)}">${catName(c)}</button>`).join('');
     $$('.cv-pk-tab', cvPickEl).forEach(b => b.onclick = () => { cat = b.dataset.c; tabs(); list(); });
