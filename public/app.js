@@ -1485,11 +1485,58 @@ function apPlainHtml(raw) {
   }
   return out + esc(raw.slice(last));
 }
+function apCanvasHtml(raw) {
+  const re = /```canvas\s*\n?([\s\S]*?)```/g;
+  let out = '', last = 0, m;
+  while ((m = re.exec(raw))) {
+    out += apPlainHtml(raw.slice(last, m.index));
+    let spec = null; try { spec = JSON.parse(m[1]); } catch { }
+    if (spec && Array.isArray(spec.nodes) && spec.nodes.length) {
+      const name = (f) => { const t = (typeof cvFeat === 'function' && cvFeat(String(f))) ? cvFeat(String(f)).title : null; return t || String(f); };
+      out += `<div class="ap-canvas"><b>🕸 画布方案</b><p>${spec.nodes.length} 个节点 · ${(spec.links || []).length} 条连线：${esc(spec.nodes.map(n => name(n.feat)).join('、'))}</p><button class="ap-canvas-build" data-c="${encodeURIComponent(JSON.stringify(spec))}">🔧 搭建到画布</button></div>`;
+    } else out += esc(m[0]);
+    last = m.index + m[0].length;
+  }
+  return out + apPlainHtml(raw.slice(last));
+}
+async function apBuildCanvas(spec) {
+  const defs = (Array.isArray(spec.nodes) ? spec.nodes : []).filter(n => n && n.id && typeof cvFeat === 'function' && cvFeat(String(n.feat)));
+  if (!defs.length) return toast('方案里没有可用的节点', 'err');
+  const lks = (Array.isArray(spec.links) ? spec.links : []).filter(l => l && l.from && l.to && l.from !== l.to);
+  const dep = {}; defs.forEach(d => { dep[d.id] = 0; });
+  for (let i = 0; i < defs.length; i++) { let ch = false; lks.forEach(l => { if (dep[l.from] !== undefined && dep[l.to] !== undefined && dep[l.to] < dep[l.from] + 1) { dep[l.to] = dep[l.from] + 1; ch = true; } }); if (!ch) break; }
+  const cols = {};
+  defs.forEach(d => { const c = dep[d.id] || 0; (cols[c] = cols[c] || []).push(d); });
+  Object.values(cols).forEach(col => col.sort((a, b) => String(cvFeat(a.feat).cat || '').localeCompare(String(cvFeat(b.feat).cat || '')) || String(a.feat).localeCompare(String(b.feat))));
+  const baseX = CV.nodes.length ? CV.nodes.reduce((m, n) => Math.max(m, n.x + 420), -1e4) + 120 : 400;
+  const map = {};
+  Object.keys(cols).map(Number).sort((a, b) => a - b).forEach((c, ci) => {
+    cols[c].forEach((d, i) => {
+      const id = 'n' + (CV.seq++);
+      map[d.id] = id;
+      CV.nodes.push({ id, feat: String(d.feat), x: baseX + ci * 440, y: 200 + i * 400, params: {}, uploads: {}, out: [], status: 'idle' });
+    });
+  });
+  let linked = 0;
+  lks.forEach(l => {
+    const a = map[l.from], b = map[l.to]; if (!a || !b) return;
+    const kind = l.kind || (String(l.from) && String(map[l.from]) && defs.find(d => d.id === l.from)?.feat === '_agent_text' ? 'text' : 'image');
+    const tn = cvNode(b); if (!tn) return;
+    const slot = l.slot || (kind === 'text' ? 'prompt' : (cvFirstFreeSlot(tn, kind) || {}).slot);
+    if (!slot) return;
+    if (cvAddLink({ node: a, kind }, { node: b, slot }, true)) linked++;
+  });
+  clearTimeout(CV.saveTimer);
+  try { await api('/api/canvas', { method: 'POST', body: JSON.stringify({ nodes: CV.nodes, links: CV.links, view: CV.view, seq: CV.seq }) }); } catch { }
+  if (location.hash.startsWith('#/canvas')) { cvRenderNodes(); cvRenderDock(); }
+  else location.hash = '#/canvas';
+  toast(`已搭建 ${defs.length} 个节点 · ${linked} 条连线 ✓`, 'ok');
+}
 function apMsgHtml(txt) {
   const parts = String(txt).split(/```skill\s*\n?([\s\S]*?)```/g);
   let html = '';
   for (let i = 0; i < parts.length; i++) {
-    if (i % 2 === 0) { html += apPlainHtml(parts[i]); continue; }
+    if (i % 2 === 0) { html += apCanvasHtml(parts[i]); continue; }
     let s = null; try { s = JSON.parse(parts[i]); } catch { }
     html += (s && s.name)
       ? `<div class="ap-skill"><b>⚡ ${esc(String(s.name).slice(0, 40))}</b>${s.desc ? `<p>${esc(String(s.desc).slice(0, 120))}</p>` : ''}<button class="ap-skill-save" data-s="${encodeURIComponent(JSON.stringify(s))}">💾 保存为技能</button></div>`
@@ -1504,6 +1551,7 @@ function apRender() {
     + (apBusy ? '<div class="ap-m ai ap-typing">思考中…</div>' : '');
   box.scrollTop = box.scrollHeight;
   $$('.ap-code-use', box).forEach(b => b.onclick = () => { try { apApplyText(decodeURIComponent(b.dataset.t)); } catch { } });
+  $$('.ap-canvas-build', box).forEach(b => b.onclick = () => { try { apBuildCanvas(JSON.parse(decodeURIComponent(b.dataset.c))).catch(() => toast('搭建失败', 'err')); } catch { toast('方案解析失败', 'err'); } });
   $$('.ap-skill-save', box).forEach(b => b.onclick = async () => {
     try {
       const s = JSON.parse(decodeURIComponent(b.dataset.s));

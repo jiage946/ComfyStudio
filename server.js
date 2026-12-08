@@ -1552,6 +1552,8 @@ const server = http.createServer(async (req, res) => {
         for (const id of needSk) { const s = allSk.find(x => x.id === id); if (!s || acc.includes(`【${s.name}】`)) continue; const blk = `【${s.name}】${s.desc || ''}\n${String(s.content || '').slice(0, 2000)}`; if ((acc2 + blk).length > 6000) break; acc2 += (acc2 ? '\n\n' : '') + blk; }
         if (acc2) sys += `\n\n用户显式加载了以下技能，请严格运用其中的做法回答：\n${acc2}`;
       }
+      const cvNodesDesc = FEATURES.map(f => f.id + '=' + f.title).join('；') + '；_agent_text=Agent文本（用大模型生成提示词）';
+      sys += '\n\n【画布操作】当用户要求创建/搭建/连接画布节点时，输出一个 ```canvas 代码块，内容为 JSON：{"nodes":[{"id":"a","feat":"_agent_text"},{"id":"b","feat":"sdxl-real"}],"links":[{"from":"a","to":"b"}]}。id 是块内自定义短引用；feat 必须从下面的可用节点 id 中选；links 表示数据流上游→下游（文本输出自动接对方的提示词端口、图片输出自动接图像端口，也可显式加 "slot":"prompt|image|video|audio"）。前端会渲染成一键「搭建到画布」卡片，并自动按数据流分层、按类别分组排列，你不需要给坐标。输出后在块外用一两句话说明搭了什么、怎么用。可用节点：' + cvNodesDesc;
       if (AGENT_SYS) sys += `\n\n以下是用户对助手的长期设定，始终优先遵守：\n${AGENT_SYS}`;
       sys += '\n\n当用户希望把某个做法、配方或提示词模板保存为「技能」时，输出一个 ```skill 围栏代码块，内容为 JSON：{"name":"技能名","desc":"一句话说明","content":"具体做法/模板"}，并告诉用户点卡片上的保存按钮即可存入技能库；普通对话不要输出该代码块。';
       /* 上下文超过预算 90% → 自动把旧对话压缩成摘要，仅保留最近 4 条原文（预算=供应商上下文长度，未知按 12000） */
