@@ -1259,12 +1259,70 @@ function openSettings() {
 }
 
 /* ---------------- 启动 ---------------- */
+/* ---------------- Agent 聊天面板（右侧常驻，模型走设置 → Agent 大模型） ---------------- */
+const AP_STORE = 'studioAgentChat';
+let apMsgs = [];
+try { apMsgs = JSON.parse(localStorage.getItem(AP_STORE) || '[]').filter(m => m && typeof m.content === 'string' && (m.role === 'user' || m.role === 'assistant')).slice(-60); } catch { }
+let apBusy = false;
+const apSave = () => { try { localStorage.setItem(AP_STORE, JSON.stringify(apMsgs.slice(-60))); } catch { } };
+function apRender() {
+  const box = $('#apMsgs'); if (!box) return;
+  box.innerHTML = (apMsgs.length ? apMsgs.map((m, i) => `<div class="ap-m ${m.role === 'user' ? 'me' : 'ai'}">${esc(m.content)}${m.role === 'assistant' && !m.error ? `<button class="ap-use" data-i="${i}" title="追加到当前页面的提示词输入框">↓ 用作提示词</button>` : ''}</div>`).join('') : '<div class="ap-empty">你好，我是内置创作助手 🎨<br>写提示词、出主意、问功能都可以</div>')
+    + (apBusy ? '<div class="ap-m ai ap-typing">思考中…</div>' : '');
+  box.scrollTop = box.scrollHeight;
+  $$('.ap-use', box).forEach(b => b.onclick = () => apApply(+b.dataset.i));
+}
+function apApply(i) {
+  const m = apMsgs[i]; if (!m) return;
+  const t = m.content.trim();
+  if (location.hash.startsWith('#/canvas') && typeof CV !== 'undefined' && CV && CV.sel) {
+    const n = cvNode(CV.sel);
+    if (n) { n.params.prompt = (n.params.prompt ? String(n.params.prompt).trim() + '\n' : '') + t; cvSave(); cvRenderDock(); return toast('已加入节点提示词 ✍️', 'ok'); }
+  }
+  const ta = $('#prompt');
+  if (ta) { ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + t; ta.dispatchEvent(new Event('input', { bubbles: true })); return toast('已加入提示词 ✍️', 'ok'); }
+  toast('当前页面没有提示词输入框', 'err');
+}
+async function apSend() {
+  const ta = $('#apTa'); if (!ta || apBusy) return;
+  const t = (ta.value || '').trim();
+  if (!t) return;
+  ta.value = '';
+  apMsgs.push({ role: 'user', content: t }); apSave();
+  apBusy = true; apRender();
+  try {
+    const r = await api('/api/chat', { method: 'POST', body: JSON.stringify({ messages: apMsgs.slice(-12) }) });
+    apMsgs.push(r.ok && r.text ? { role: 'assistant', content: r.text } : { role: 'assistant', content: '⚠️ ' + (r.error || '调用失败'), error: true });
+  } catch (e) { apMsgs.push({ role: 'assistant', content: '⚠️ ' + e.message, error: true }); }
+  apBusy = false; apSave(); apRender();
+}
+function wireAgentPanel() {
+  const panel = $('#agentPanel'), btn = $('#chatBtn');
+  if (!panel || !btn) return;
+  const setOpen = (on) => {
+    panel.hidden = !on;
+    try { localStorage.setItem('studioAgentOpen', on ? '1' : '0'); } catch { }
+    if (on) { apRender(); setTimeout(() => { const t = $('#apTa'); if (t && !panel.hidden) t.focus(); }, 60); }
+  };
+  btn.onclick = () => setOpen(panel.hidden);
+  $('#apX').onclick = () => setOpen(false);
+  $('#apClear').onclick = () => { apMsgs = []; apSave(); apRender(); };
+  $('#apSend').onclick = apSend;
+  $('#apTa').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); apSend(); } });
+  api('/api/settings').then(s => {
+    const el = $('#apModel');
+    if (el) { const src = s.agentUrl ? (s.agentModel || s.agentUrl.replace(/^https?:\/\//, '')) : (s.strataUrl ? '本地大模型' : '未配置'); el.textContent = src; el.title = '当前使用：' + src + '（设置里可改）'; }
+  }).catch(() => { });
+  try { if (localStorage.getItem('studioAgentOpen') === '1') setOpen(true); } catch { }
+}
+
 (async function boot() {
   try { state.formW = parseInt(localStorage.getItem('studioFormW')) || 0; } catch { }
   try { state.stageH = parseInt(localStorage.getItem('studioStageH')) || 0; } catch { }
   try { state.stageW = parseInt(localStorage.getItem('studioStageW')) || 0; } catch { }
   $('#freeBtn').addEventListener('click', freeVram);
   $('#gearBtn').addEventListener('click', openSettings);
+  wireAgentPanel();
   $('#vramChip').addEventListener('click', vramTake);
   try { const s = await api('/api/settings'); state.vramAssist = s.vramAssist === true; } catch { }
   const fb0 = $('#freeBtn'); if (fb0) fb0.hidden = !state.vramAssist;

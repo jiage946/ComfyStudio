@@ -1451,6 +1451,28 @@ const server = http.createServer(async (req, res) => {
     }
     /* 大模型（Strata）显存切换：check 检测 / free 让位给 ComfyUI / take 收回。
        reserve_mib 语义 = 为其它程序留出的空闲显存 MiB（0 = 引擎全部收回） */
+    /* ---------------- Agent 聊天：右侧常驻助手（优先 Agent 配置，回退本地大模型） ---------------- */
+    if (p === '/api/chat' && req.method === 'POST') {
+      const body = await readBody(req);
+      const msgs = (Array.isArray(body?.messages) ? body.messages : [])
+        .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
+        .slice(-12).map(m => ({ role: m.role, content: m.content.slice(0, 4000) }));
+      if (!msgs.length || msgs[msgs.length - 1].role !== 'user') return send(res, 200, { ok: false, error: '没有收到消息' });
+      const base = AGENT || STRATA;
+      const key = AGENT ? AGENT_KEY : STRATA_KEY;
+      if (!base) return send(res, 200, { ok: false, error: '请先在设置 → Agent 大模型里配置 API 地址' });
+      const sys = '你是 Comfy Studio（本地 AI 图像/视频/音乐创作工坊，基于 ComfyUI + RTX 4090）内置的创作助手。帮助用户：写和优化画面提示词、解释 AI 创作概念、给构图与风格思路、说明工坊功能用法。用用户的语言回答，简洁自然、不用过多格式；当用户需要提示词时直接给出可复制的提示词正文。';
+      try {
+        const r = await req2(`${base}/v1/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}) },
+          body: JSON.stringify({ model: AGENT_MODEL || 'auto', messages: [{ role: 'system', content: sys }, ...msgs], max_tokens: 1200, temperature: 0.8 }),
+        }, 300000);
+        const out = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content;
+        if (r.status !== 200 || !out) return send(res, 200, { ok: false, error: `大模型调用失败（${r.status}${r.json && r.json.error && r.json.error.message ? '：' + r.json.error.message : ''}）` });
+        return send(res, 200, { ok: true, text: String(out).trim() });
+      } catch (e) { return send(res, 200, { ok: false, error: '大模型无响应：' + e.message }); }
+    }
     /* ---------------- 提示词优化：优先用设置里的 Agent 大模型，未配置则回退显存联动的大模型 ---------------- */
     if (p === '/api/polish' && req.method === 'POST') {
       const body = await readBody(req);

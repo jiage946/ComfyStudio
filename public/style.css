@@ -550,3 +550,21 @@ main:has(.cv-wrap) { max-width: none; padding: 0; }
 .cv-cp-polish { background: transparent; border: 1px solid var(--line); border-radius: 9px; color: var(--tx2); font-size: 14px; padding: 6px 9px; cursor: pointer; }
 .cv-cp-polish:hover { border-color: var(--acc); color: #fff; }
 .cv-cp-polish:disabled { opacity: .5; cursor: wait; }
+/* ---------------- Agent 聊天面板（右侧常驻） ---------------- */
+.agent-side { position: fixed; right: 0; top: 0; bottom: 0; width: 372px; max-width: 94vw; z-index: 72; background: var(--bg2); border-left: 1px solid var(--line); display: flex; flex-direction: column; box-shadow: -14px 0 40px rgba(0, 0, 0, .5); }
+.ap-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.ap-head b { flex: 0 0 auto; }
+.ap-model { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx3); font-size: 10.5px; }
+.ap-msgs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px; }
+.ap-empty { color: var(--tx3); font-size: 12px; line-height: 1.8; text-align: center; margin-top: 30px; }
+.ap-m { max-width: 88%; padding: 9px 12px; border-radius: 12px; font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
+.ap-m.me { align-self: flex-end; background: var(--acc); color: #fff; border-bottom-right-radius: 4px; }
+.ap-m.ai { align-self: flex-start; background: var(--card2); color: var(--tx); border-bottom-left-radius: 4px; }
+.ap-typing { color: var(--tx3); font-style: italic; }
+.ap-use { display: inline-block; margin-top: 7px; background: none; border: none; color: var(--acc2); font-size: 11px; cursor: pointer; padding: 0; }
+.ap-use:hover { text-decoration: underline; }
+.ap-input { display: flex; gap: 8px; align-items: flex-end; padding: 10px 12px; border-top: 1px solid var(--line); }
+.ap-input textarea { flex: 1; background: var(--card); border: 1px solid var(--line); border-radius: 10px; color: var(--tx); font-size: 12.5px; font-family: inherit; padding: 9px 11px; resize: none; outline: none; max-height: 140px; }
+.ap-input textarea:focus { border-color: var(--acc); }
+.ap-send { width: 34px; height: 34px; border: none; border-radius: 50%; background: var(--grad); color: #0b0d12; font-size: 15px; font-weight: 700; cursor: pointer; flex: 0 0 auto; }
+.ap-send:hover { filter: brightness(1.15); }
