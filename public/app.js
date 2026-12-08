@@ -97,6 +97,7 @@ function navigate() {
   }
   if (parts[0] === 'canvas' && typeof renderCanvas === 'function') { renderCanvas(); $('[data-nav=canvas]')?.classList.add('on'); return; }
   if (parts[0] === 'gallery') { renderGallery(); $('[data-nav=gallery]')?.classList.add('on'); return; }
+  if (parts[0] === 'skills') { renderSkills(); $('[data-nav=skills]')?.classList.add('on'); return; }
   renderHome(); $('[data-nav=home]')?.classList.add('on');
 }
 window.addEventListener('hashchange', navigate);
@@ -1001,6 +1002,53 @@ async function loadHistStrip(f) {
   } catch (e) { box.innerHTML = '<span style="color:var(--tx3);font-size:12px">历史加载失败</span>'; }
 }
 
+/* ---------------- 技能页：给 Agent 的经验指令库 ---------------- */
+async function renderSkills() {
+  state.feature = null;
+  $('#main').innerHTML = `
+    <section class="hero" style="padding-top:10px"><h1>⚡ Agent <em>技能库</em></h1>
+    <p>技能是给智能体的经验指令：会自动带入右侧 🤖 助手的对话里。也可以直接对助手说「把这个做法存为技能」。</p></section>
+    <div style="margin-bottom:16px"><button class="btn primary sm" id="skNew">＋ 新建技能</button></div>
+    <div class="sk-grid" id="skGrid"><div class="empty-tip"><span class="big">⏳</span>加载中…</div></div>`;
+  $('#skNew').onclick = () => skEdit(null);
+  await drawSkills();
+}
+async function drawSkills() {
+  const grid = $('#skGrid'); if (!grid) return;
+  try {
+    const r = await api('/api/skills');
+    const list = r.skills || [];
+    if (!list.length) { grid.innerHTML = '<div class="empty-tip"><span class="big">⚡</span>还没有技能<br>用上方按钮新建，或在 🤖 助手对话里让它帮你总结一个</div>'; return; }
+    grid.innerHTML = list.map(s => `<div class="sk-item">
+      <div class="sk-top"><b>⚡ ${esc(s.name)}</b><span class="sk-acts"><button class="mini-btn sk-edit" data-id="${s.id}" title="编辑">✏️</button><button class="mini-btn warn sk-del" data-id="${s.id}" title="删除">🗑</button></span></div>
+      ${s.desc ? `<p class="sk-desc">${esc(s.desc)}</p>` : ''}
+      <details><summary>查看技能内容</summary><pre>${esc(s.content || '')}</pre></details>
+    </div>`).join('');
+    const byId = id => list.find(s => s.id === id);
+    $$('.sk-edit', grid).forEach(b => b.onclick = () => skEdit(byId(b.dataset.id)));
+    $$('.sk-del', grid).forEach(b => b.onclick = async () => { if (!confirm('删除这个技能？')) return; await api('/api/skills/delete', { method: 'POST', body: JSON.stringify({ id: b.dataset.id }) }); toast('已删除', 'ok'); drawSkills(); });
+  } catch (e) { grid.innerHTML = `<div class="empty-tip">加载失败：${esc(e.message)}</div>`; }
+}
+function skEdit(sk) {
+  const ov = document.createElement('div'); ov.className = 'sk-modal';
+  ov.innerHTML = `<div class="sk-card"><b>${sk ? '编辑技能' : '新建技能'}</b>
+    <label>技能名</label><input id="skName" maxlength="40" placeholder="如：水墨风提示词写法" value="${esc(sk?.name || '')}">
+    <label>一句话说明</label><input id="skDesc" maxlength="200" placeholder="什么时候该用这个技能" value="${esc(sk?.desc || '')}">
+    <label>技能内容（做法 / 提示词模板 / 参数建议，将注入 Agent 对话）</label><textarea id="skContent" rows="9" placeholder="把具体做法写清楚，智能体会照着做…"></textarea>
+    <div class="sk-btns"><button class="btn ghost sm" id="skCancel">取消</button><button class="btn primary sm" id="skOk">保存</button></div></div>`;
+  document.body.appendChild(ov);
+  if (sk) ov.querySelector('#skContent').value = sk.content || '';
+  const close = () => ov.remove();
+  ov.onclick = (e) => { if (e.target === ov) close(); };
+  ov.querySelector('#skCancel').onclick = close;
+  ov.querySelector('#skOk').onclick = async () => {
+    const body = { id: sk?.id, name: ov.querySelector('#skName').value, desc: ov.querySelector('#skDesc').value, content: ov.querySelector('#skContent').value };
+    if (!body.name.trim()) return toast('技能名不能为空', 'err');
+    const r = await api('/api/skills', { method: 'POST', body: JSON.stringify(body) });
+    if (r.ok) { toast('技能已保存 ⚡', 'ok'); close(); drawSkills(); } else toast(r.error || '保存失败', 'err');
+  };
+}
+
 async function renderGallery() {
   $('#main').innerHTML = `
     <section class="hero" style="padding-top:10px"><h1>作品<em>画廊</em></h1>
@@ -1265,16 +1313,37 @@ let apMsgs = [];
 try { apMsgs = JSON.parse(localStorage.getItem(AP_STORE) || '[]').filter(m => m && typeof m.content === 'string' && (m.role === 'user' || m.role === 'assistant')).slice(-60); } catch { }
 let apBusy = false;
 const apSave = () => { try { localStorage.setItem(AP_STORE, JSON.stringify(apMsgs.slice(-60))); } catch { } };
+function apMsgHtml(txt) {
+  const parts = String(txt).split(/```skill\s*\n?([\s\S]*?)```/g);
+  let html = '';
+  for (let i = 0; i < parts.length; i++) {
+    if (i % 2 === 0) { html += esc(parts[i]); continue; }
+    let s = null; try { s = JSON.parse(parts[i]); } catch { }
+    html += (s && s.name)
+      ? `<div class="ap-skill"><b>⚡ ${esc(String(s.name).slice(0, 40))}</b>${s.desc ? `<p>${esc(String(s.desc).slice(0, 120))}</p>` : ''}<button class="ap-skill-save" data-s="${encodeURIComponent(JSON.stringify(s))}">💾 保存为技能</button></div>`
+      : esc('```skill' + parts[i] + '```');
+  }
+  return html;
+}
 function apRender() {
   const box = $('#apMsgs'); if (!box) return;
-  box.innerHTML = (apMsgs.length ? apMsgs.map((m, i) => `<div class="ap-m ${m.role === 'user' ? 'me' : 'ai'}">${esc(m.content)}${m.role === 'assistant' && !m.error ? `<button class="ap-use" data-i="${i}" title="追加到当前页面的提示词输入框">↓ 用作提示词</button>` : ''}</div>`).join('') : '<div class="ap-empty">你好，我是内置创作助手 🎨<br>写提示词、出主意、问功能都可以</div>')
+  box.innerHTML = (apMsgs.length ? apMsgs.map((m, i) => `<div class="ap-m ${m.role === 'user' ? 'me' : 'ai'}">${apMsgHtml(m.content)}${m.role === 'assistant' && !m.error ? `<button class="ap-use" data-i="${i}" title="追加到当前页面的提示词输入框">↓ 用作提示词</button>` : ''}</div>`).join('') : '<div class="ap-empty">你好，我是内置创作助手 🎨<br>写提示词、出主意、问功能都可以</div>')
     + (apBusy ? '<div class="ap-m ai ap-typing">思考中…</div>' : '');
   box.scrollTop = box.scrollHeight;
   $$('.ap-use', box).forEach(b => b.onclick = () => apApply(+b.dataset.i));
+  $$('.ap-skill-save', box).forEach(b => b.onclick = async () => {
+    try {
+      const s = JSON.parse(decodeURIComponent(b.dataset.s));
+      const r = await api('/api/skills', { method: 'POST', body: JSON.stringify(s) });
+      if (r.ok) { b.textContent = '✅ 已保存'; b.disabled = true; toast('技能已保存，新对话会自动带上 ⚡', 'ok'); }
+      else toast(r.error || '保存失败', 'err');
+    } catch { toast('技能数据格式有误', 'err'); }
+  });
 }
 function apApply(i) {
   const m = apMsgs[i]; if (!m) return;
-  const t = m.content.trim();
+  const t = m.content.replace(/```skill[\s\S]*?```/g, '').trim();
+  if (!t) return;
   if (location.hash.startsWith('#/canvas') && typeof CV !== 'undefined' && CV && CV.sel) {
     const n = cvNode(CV.sel);
     if (n) { n.params.prompt = (n.params.prompt ? String(n.params.prompt).trim() + '\n' : '') + t; cvSave(); cvRenderDock(); return toast('已加入节点提示词 ✍️', 'ok'); }

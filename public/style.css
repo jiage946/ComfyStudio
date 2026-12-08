@@ -568,3 +568,29 @@ main:has(.cv-wrap) { max-width: none; padding: 0; }
 .ap-input textarea:focus { border-color: var(--acc); }
 .ap-send { width: 34px; height: 34px; border: none; border-radius: 50%; background: var(--grad); color: #0b0d12; font-size: 15px; font-weight: 700; cursor: pointer; flex: 0 0 auto; }
 .ap-send:hover { filter: brightness(1.15); }
+/* ---------------- 技能页 ---------------- */
+.sk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.sk-item { border: 1px solid var(--line); border-radius: 14px; background: var(--card); padding: 15px 16px; transition: .2s; }
+.sk-item:hover { border-color: rgba(124, 108, 255, .5); box-shadow: var(--shadow); }
+.sk-top { display: flex; align-items: flex-start; gap: 8px; }
+.sk-top b { flex: 1; font-size: 13.5px; line-height: 1.5; }
+.sk-acts { display: flex; gap: 6px; }
+.sk-acts .mini-btn { padding: 3px 8px; font-size: 12px; }
+.sk-desc { color: var(--tx2); font-size: 12px; margin: 7px 0 0; line-height: 1.6; }
+.sk-item details { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.sk-item summary { cursor: pointer; color: var(--tx3); font-size: 11.5px; user-select: none; }
+.sk-item summary:hover { color: var(--tx2); }
+.sk-item pre { white-space: pre-wrap; word-break: break-word; color: var(--tx2); font-size: 11.5px; line-height: 1.7; margin: 8px 0 0; font-family: inherit; }
+.sk-modal { position: fixed; inset: 0; z-index: 120; background: rgba(5, 6, 10, .72); display: grid; place-items: center; padding: 20px; backdrop-filter: blur(3px); }
+.sk-card { width: 560px; max-width: 100%; max-height: 92vh; overflow: auto; background: var(--bg2); border: 1px solid var(--line); border-radius: 16px; padding: 20px 22px; display: flex; flex-direction: column; gap: 8px; }
+.sk-card > b { font-size: 15px; margin-bottom: 4px; }
+.sk-card label { color: var(--tx2); font-size: 11.5px; margin-top: 6px; }
+.sk-card input, .sk-card textarea { background: var(--card); border: 1px solid var(--line); border-radius: 9px; color: var(--tx); font-size: 12.5px; font-family: inherit; padding: 9px 11px; outline: none; }
+.sk-card input:focus, .sk-card textarea:focus { border-color: var(--acc); }
+.sk-btns { display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px; }
+.ap-skill { border: 1px solid rgba(124, 108, 255, .45); background: rgba(124, 108, 255, .08); border-radius: 10px; padding: 9px 11px; margin: 2px 0; }
+.ap-skill b { font-size: 12.5px; }
+.ap-skill p { color: var(--tx2); font-size: 11.5px; margin: 4px 0 0; }
+.ap-skill-save { margin-top: 7px; background: var(--acc); border: none; border-radius: 7px; color: #fff; font-size: 11px; padding: 4px 11px; cursor: pointer; }
+.ap-skill-save:hover { filter: brightness(1.15); }
+.ap-skill-save:disabled { opacity: .6; cursor: default; }

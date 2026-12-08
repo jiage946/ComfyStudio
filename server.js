@@ -18,6 +18,9 @@ let AGENT_MODEL = process.env.AGENT_MODEL || '';
 const PORT = Number(process.env.PORT || 3000);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+const SKILLS_FILE = path.join(DATA_DIR, 'skills.json');
+const loadSkills = () => { try { const a = JSON.parse(fs.readFileSync(SKILLS_FILE, 'utf8')); return Array.isArray(a) ? a : []; } catch { return []; } };
+const saveSkills = (a) => { try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SKILLS_FILE, JSON.stringify(a)); } catch { } };
 try { const sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); if (sc.comfyUrl) COMFY = String(sc.comfyUrl).replace(/\/+$/, ''); if (sc.strataUrl) STRATA = String(sc.strataUrl).replace(/\/+$/, ''); if (typeof sc.strataKey === 'string') STRATA_KEY = sc.strataKey; if (typeof sc.agentUrl === 'string') AGENT = sc.agentUrl.trim().replace(/\/+$/, ''); if (typeof sc.agentKey === 'string') AGENT_KEY = sc.agentKey; if (typeof sc.agentModel === 'string') AGENT_MODEL = sc.agentModel.trim(); } catch { }
 const PUB = path.join(__dirname, 'public');
 const CLIENT_ID = crypto.randomUUID();
@@ -1451,6 +1454,25 @@ const server = http.createServer(async (req, res) => {
     }
     /* 大模型（Strata）显存切换：check 检测 / free 让位给 ComfyUI / take 收回。
        reserve_mib 语义 = 为其它程序留出的空闲显存 MiB（0 = 引擎全部收回） */
+    /* ---------------- 技能：给 Agent 的经验指令（页面管理 + 对话中保存） ---------------- */
+    if (p === '/api/skills' && req.method === 'GET') return send(res, 200, { ok: true, skills: loadSkills() });
+    if (p === '/api/skills' && req.method === 'POST') {
+      const body = await readBody(req);
+      const name = String(body?.name || '').trim().slice(0, 40);
+      if (!name) return send(res, 200, { ok: false, error: '技能名不能为空' });
+      const sk = { id: String(body?.id || 'sk' + Date.now().toString(36)), name, desc: String(body?.desc || '').trim().slice(0, 200), content: String(body?.content || '').slice(0, 4000), updated: Date.now() };
+      const arr = loadSkills();
+      const i = arr.findIndex(s => s.id === sk.id);
+      if (i >= 0) arr[i] = sk; else arr.push(sk);
+      saveSkills(arr);
+      return send(res, 200, { ok: true, skill: sk });
+    }
+    if (p === '/api/skills/delete' && req.method === 'POST') {
+      const body = await readBody(req);
+      const arr = loadSkills().filter(s => s.id !== String(body?.id || ''));
+      saveSkills(arr);
+      return send(res, 200, { ok: true });
+    }
     /* ---------------- Agent 聊天：右侧常驻助手（优先 Agent 配置，回退本地大模型） ---------------- */
     if (p === '/api/chat' && req.method === 'POST') {
       const body = await readBody(req);
@@ -1461,7 +1483,11 @@ const server = http.createServer(async (req, res) => {
       const base = AGENT || STRATA;
       const key = AGENT ? AGENT_KEY : STRATA_KEY;
       if (!base) return send(res, 200, { ok: false, error: '请先在设置 → Agent 大模型里配置 API 地址' });
-      const sys = '你是 Comfy Studio（本地 AI 图像/视频/音乐创作工坊，基于 ComfyUI + RTX 4090）内置的创作助手。帮助用户：写和优化画面提示词、解释 AI 创作概念、给构图与风格思路、说明工坊功能用法。用用户的语言回答，简洁自然、不用过多格式；当用户需要提示词时直接给出可复制的提示词正文。';
+      let sys = '你是 Comfy Studio（本地 AI 图像/视频/音乐创作工坊，基于 ComfyUI + RTX 4090）内置的创作助手。帮助用户：写和优化画面提示词、解释 AI 创作概念、给构图与风格思路、说明工坊功能用法。用用户的语言回答，简洁自然、不用过多格式；当用户需要提示词时直接给出可复制的提示词正文。';
+      let acc = '';
+      for (const s of loadSkills()) { const blk = `【${s.name}】${s.desc || ''}\n${String(s.content || '').slice(0, 800)}`; if (acc.length + blk.length > 5000) break; acc += (acc ? '\n\n' : '') + blk; }
+      if (acc) sys += `\n\n你已学会以下技能，处理相关请求时优先运用：\n${acc}`;
+      sys += '\n\n当用户希望把某个做法、配方或提示词模板保存为「技能」时，输出一个 ```skill 围栏代码块，内容为 JSON：{"name":"技能名","desc":"一句话说明","content":"具体做法/模板"}，并告诉用户点卡片上的保存按钮即可存入技能库；普通对话不要输出该代码块。';
       try {
         const r = await req2(`${base}/v1/chat/completions`, {
           method: 'POST',
