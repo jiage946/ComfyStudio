@@ -1327,7 +1327,7 @@ function openSettings() {
   save.disabled = true; save.textContent = '💾 保存并应用';
   const seg = $('#setMode'), tip = $('#setModeTip');
   const assist = $('#setAssist'), vwrap = $('#setVramWrap');
-  const stUrl = $('#setStrata'), stKey = $('#setStrataKey');
+  const stUrl = $('#setStrata'), stKey = $('#setStrataKey'), vfUrl = $('#setVramFree'), vtUrl = $('#setVramTake');
   const setAssist = (on) => { assist.checked = on; vwrap.style.display = on ? '' : 'none'; };
   setAssist(false);
   assist.onchange = () => { vwrap.style.display = assist.checked ? '' : 'none'; };
@@ -1335,7 +1335,7 @@ function openSettings() {
   const setMode = (mo) => { seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === mo)); seg.dataset.mode = mo; tip.textContent = MODE_TIP[mo]; };
   setMode('elastic');
   $('#pvAdd').onclick = () => pvForm(null);
-  api('/api/settings').then(s => { inp.value = s.comfyUrl || ''; stUrl.value = s.strataUrl || ''; stKey.value = s.strataKey || ''; setAssist(!!s.vramAssist); setMode(s.vramMode || 'elastic'); out.innerHTML = setAuditHtml(s.audit); save.disabled = false; renderProviders(s.providers || []); }).catch(() => { });
+  api('/api/settings').then(s => { inp.value = s.comfyUrl || ''; stUrl.value = s.strataUrl || ''; stKey.value = s.strataKey || ''; vfUrl.value = s.vramFreeUrl || ''; vtUrl.value = s.vramTakeUrl || ''; setAssist(!!s.vramAssist); setMode(s.vramMode || 'elastic'); out.innerHTML = setAuditHtml(s.audit); save.disabled = false; renderProviders(s.providers || []); }).catch(() => { });
   seg.onclick = (e) => { const b = e.target.closest('button[data-m]'); if (b) setMode(b.dataset.m); };
   $('#setTest').onclick = async () => {
     out.innerHTML = '<span class="set-dim">测试中…</span>';
@@ -1348,7 +1348,7 @@ function openSettings() {
   save.onclick = async () => {
     save.disabled = true; save.textContent = '保存并体检中…';
     try {
-      const r = await api('/api/settings', { method: 'POST', body: JSON.stringify({ comfyUrl: inp.value, vramMode: seg.dataset.mode || 'elastic', vramAssist: assist.checked, strataUrl: stUrl.value.trim(), strataKey: stKey.value.trim() }) });
+      const r = await api('/api/settings', { method: 'POST', body: JSON.stringify({ comfyUrl: inp.value, vramMode: seg.dataset.mode || 'elastic', vramAssist: assist.checked, strataUrl: stUrl.value.trim(), strataKey: stKey.value.trim(), vramFreeUrl: vfUrl.value.trim(), vramTakeUrl: vtUrl.value.trim() }) });
       if (r.ok) {
         const badN = r.audit && r.audit.ok ? Object.values(r.audit.features).filter(x => x.ok === false).length : 0;
         toast(`✅ 设置已保存${badN ? '：' + badN + ' 个功能因缺模型/节点已隐藏' : ''}`, 'ok');

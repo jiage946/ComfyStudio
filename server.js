@@ -12,6 +12,8 @@ const crypto = require('crypto');
 let COMFY = (process.env.COMFY_URL || 'http://comfyui:8188').replace(/\/+$/, '');
 let STRATA = (process.env.STRATA_URL || '').replace(/\/+$/, '');
 let STRATA_KEY = process.env.STRATA_KEY || '';
+let VRAM_FREE_URL = '';
+let VRAM_TAKE_URL = '';
 /* Agent 供应商：多个 OpenAI 兼容 API，其一启用供 🤖 助手使用 */
 let AGENTS = [];
 const normBase = (u) => String(u || '').trim().replace(/\/+$/, '').replace(/\/v1$/, '');
@@ -27,6 +29,8 @@ try {
   if (sc.comfyUrl) COMFY = String(sc.comfyUrl).replace(/\/+$/, '');
   if (sc.strataUrl) STRATA = String(sc.strataUrl).replace(/\/+$/, '');
   if (typeof sc.strataKey === 'string') STRATA_KEY = sc.strataKey;
+  if (typeof sc.vramFreeUrl === 'string') VRAM_FREE_URL = sc.vramFreeUrl.trim();
+  if (typeof sc.vramTakeUrl === 'string') VRAM_TAKE_URL = sc.vramTakeUrl.trim();
   if (Array.isArray(sc.providers)) AGENTS = sc.providers.filter(a => a && a.url);
   else if (typeof sc.agentUrl === 'string' && sc.agentUrl.trim()) AGENTS = [{ id: 'sk-legacy', name: 'strata', url: sc.agentUrl.trim(), key: typeof sc.agentKey === 'string' ? sc.agentKey : '', model: typeof sc.agentModel === 'string' ? sc.agentModel.trim() : '', active: true }]; // 旧版单配置自动迁移
 } catch { }
@@ -1424,7 +1428,7 @@ const server = http.createServer(async (req, res) => {
     /* ---------------- 设置：ComfyUI 地址 + 功能体检 ---------------- */
     if (p === '/api/settings' && req.method === 'GET') {
       let vramMode = 'elastic', vramAssist = false; try { const sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); if (sc.vramMode === 'unload') vramMode = 'unload'; vramAssist = sc.vramAssist === true; } catch { }
-      return send(res, 200, { ok: true, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, providers: AGENTS, audit: auditCache && auditCache.comfy === COMFY ? auditCache : null });
+      return send(res, 200, { ok: true, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, vramFreeUrl: VRAM_FREE_URL, vramTakeUrl: VRAM_TAKE_URL, providers: AGENTS, audit: auditCache && auditCache.comfy === COMFY ? auditCache : null });
     }
     if (p === '/api/settings/test' && req.method === 'POST') {
       const body = await readBody(req);
@@ -1447,7 +1451,9 @@ const server = http.createServer(async (req, res) => {
       const vramAssist = body?.vramAssist === true;
       if (typeof body?.strataUrl === 'string') STRATA = body.strataUrl.trim().replace(/\/+$/, '');
       if (typeof body?.strataKey === 'string') STRATA_KEY = body.strataKey.trim();
-      try { let sc = {}; try { sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { } fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...sc, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY })); } catch { }
+      if (typeof body?.vramFreeUrl === 'string') VRAM_FREE_URL = body.vramFreeUrl.trim();
+      if (typeof body?.vramTakeUrl === 'string') VRAM_TAKE_URL = body.vramTakeUrl.trim();
+      try { let sc = {}; try { sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { } fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...sc, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, vramFreeUrl: VRAM_FREE_URL, vramTakeUrl: VRAM_TAKE_URL })); } catch { }
       auditCache = null;
       try { if (ws) ws.close(); } catch { } // 触发重连到新地址
       const audit = await runAudit();
@@ -1565,13 +1571,14 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/vram' && req.method === 'POST') {
       const body = await readBody(req);
       const act = body?.action;
-      if (!STRATA) return send(res, 200, { ok: true, strata: false });
+      if (!STRATA && !VRAM_FREE_URL) return send(res, 200, { ok: true, strata: false });
       try { if (JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')).vramAssist !== true) return send(res, 200, { ok: true, strata: false }); } catch { return send(res, 200, { ok: true, strata: false }); }
       const hdr = { 'Content-Type': 'application/json', ...(STRATA_KEY ? { Authorization: 'Bearer ' + STRATA_KEY } : {}) };
       const RESERVE = Number(process.env.STRATA_RESERVE_MIB || 18000);
       let vramMode = 'elastic'; try { const sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); if (sc.vramMode === 'unload') vramMode = 'unload'; } catch { }
       try {
         if (act === 'check') {
+          if (!STRATA) return send(res, 200, { ok: true, strata: true, loaded: true, need_switch: false }); // 仅配置了自定义接口：不做状态探测，手动按钮可用
           const st = await req2(`${STRATA}/v1/status`, { method: 'GET', headers: STRATA_KEY ? { Authorization: 'Bearer ' + STRATA_KEY } : {} }, 8000);
           if (st.status !== 200) return send(res, 200, { ok: false, strata: false, code: st.status });
           if (st.json?.loaded === false) return send(res, 200, { ok: true, strata: true, loaded: false, free_mib: null, need_switch: false });
@@ -1585,6 +1592,10 @@ const server = http.createServer(async (req, res) => {
           return send(res, 200, { ok: true, strata: true, loaded: true, free_mib: fm, need_switch: already ? false : fm < RESERVE - 4000 });
         }
         if (act === 'free') {
+          if (VRAM_FREE_URL) {
+            const r = await req2(VRAM_FREE_URL, { method: 'POST', headers: hdr, body: '{}' }, 320000);
+            return send(res, 200, { ok: r.status === 200, custom: true, code: r.status, ...(r.json && r.json.error ? { error: r.json.error.message || '让位失败' } : {}) });
+          }
           if (vramMode === 'unload') {
             const r = await req2(`${STRATA}/v1/unload`, { method: 'POST', headers: hdr, body: '{}' }, 320000);
             return send(res, 200, { ok: r.status === 200, unloaded: true, code: r.status, ...(r.json && r.json.error ? { error: r.json.error.message || '卸载失败' } : {}) });
@@ -1593,9 +1604,12 @@ const server = http.createServer(async (req, res) => {
           return send(res, 200, { ok: r.status === 200, code: r.status, free_mib: r.json?.vram_free_mib, ...(r.json && r.json.error ? { error: r.json.error.message || '切换失败' } : {}) });
         }
         if (act === 'take') {
+          try { await req2(`${COMFY}/free`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ unload_models: true, free_memory: true }) }, 60000); } catch { }
+          if (VRAM_TAKE_URL) {
+            const r = await req2(VRAM_TAKE_URL, { method: 'POST', headers: hdr, body: '{}' }, 320000);
+            return send(res, 200, { ok: r.status === 200, custom: true, code: r.status, ...(r.json && r.json.error ? { error: r.json.error.message || '恢复失败' } : {}) });
+          }
           if (vramMode === 'unload') {
-            /* 先让 ComfyUI 释放模型缓存（RAM+VRAM），否则 Strata 重载时 pin 内存不足会崩引擎 */
-            try { await req2(`${COMFY}/free`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ unload_models: true, free_memory: true }) }, 60000); } catch { }
             const r = await req2(`${STRATA}/v1/load`, { method: 'POST', headers: hdr, body: '{}' }, 320000);
             return send(res, 200, { ok: r.status === 200, loaded: true, code: r.status, ...(r.json && r.json.error ? { error: r.json.error.message || '加载失败' } : {}) });
           }
