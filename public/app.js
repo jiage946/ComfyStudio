@@ -1493,13 +1493,15 @@ function apCanvasHtml(raw) {
     let spec = null; try { spec = JSON.parse(m[1]); } catch { }
     if (spec && Array.isArray(spec.nodes) && spec.nodes.length) {
       const name = (f) => { const t = (typeof cvFeat === 'function' && cvFeat(String(f))) ? cvFeat(String(f)).title : null; return t || String(f); };
-      out += `<div class="ap-canvas"><b>🕸 画布方案</b><p>${spec.nodes.length} 个节点 · ${(spec.links || []).length} 条连线：${esc(spec.nodes.map(n => name(n.feat)).join('、'))}</p><button class="ap-canvas-build" data-c="${encodeURIComponent(JSON.stringify(spec))}">${spec.autoRun ? '▶ 搭建并自动运行' : '🔧 搭建到画布'}</button></div>`;
+      const auto = window._apAutoBuilt && window._apAutoBuilt.has(m[1].trim());
+      out += `<div class="ap-canvas"><b>🕸 画布方案${auto ? ' · 已自动搭建' : ''}</b><p>${spec.nodes.length} 个节点 · ${(spec.links || []).length} 条连线：${esc(spec.nodes.map(n => name(n.feat)).join('、'))}</p><button class="ap-canvas-build" data-c="${encodeURIComponent(JSON.stringify(spec))}">${auto ? '↻ 重新搭建' : (spec.autoRun ? '▶ 搭建并自动运行' : '🔧 搭建到画布')}</button></div>`;
     } else out += esc(m[0]);
     last = m.index + m[0].length;
   }
   return out + apPlainHtml(raw.slice(last));
 }
 async function apBuildCanvas(spec) {
+  if (!CV.loaded) { CV.loaded = true; try { await cvFetch(); } catch { } }
   const defs = (Array.isArray(spec.nodes) ? spec.nodes : []).filter(n => n && n.id && typeof cvFeat === 'function' && cvFeat(String(n.feat)));
   if (!defs.length) return toast('方案里没有可用的节点', 'err');
   const lks = (Array.isArray(spec.links) ? spec.links : []).filter(l => l && l.from && l.to && l.from !== l.to);
@@ -1663,6 +1665,7 @@ async function apSend() {
     const r = await api('/api/chat', { method: 'POST', body: JSON.stringify({ canvasId: (typeof cvProjQ === 'function' && localStorage.getItem('cvProjId')) || undefined, messages: apMsgs.filter(m => !m.error).map(m => ({ role: m.role, content: m.send || m.content, img: m.img || undefined, skillIds: m.skillIds || undefined })).slice(-40) }) });
     if (r.ok && r.text) {
       const wfRe = /```wf\s*\n?([\s\S]*?)```/g; let wm; while ((wm = wfRe.exec(r.text))) { try { const j = JSON.parse(wm[1]); if (j && j.cat && j.feat) apSaveWfPref(j); } catch { } }
+      const cvRe = /```canvas\s*\n?([\s\S]*?)```/g; let cm; while ((cm = cvRe.exec(r.text))) { try { const spec = JSON.parse(cm[1]); if (spec && Array.isArray(spec.nodes) && spec.nodes.length) { (window._apAutoBuilt = window._apAutoBuilt || new Set()).add(cm[1].trim()); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } } catch { } }
       if (r.compacted && r.summary) { apMsgs = [{ role: 'assistant', content: r.summary, meta: true }, ...apMsgs.slice(-4)]; toast('🗜 上下文接近上限，已自动压缩早前对话', 'ok'); }
       apMsgs.push({ role: 'assistant', content: r.text });
     }

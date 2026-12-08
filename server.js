@@ -1582,7 +1582,7 @@ const server = http.createServer(async (req, res) => {
       const chatProj = loadProjects().projects.find(x => x.id === String(body?.canvasId || '')) || curProject();
       sys += '\n\n【画布操作】你的核心定位：用户和你聊天，你把 TA 的需求通过画布实现出来。当用户表达任何创作/生成需求（要图、海报、立绘、视频、音乐、配音、3D、放大修图、去背景、写提示词、写资料文案等），优先直接给出画布方案把需求做出来，而不是只回一段文字提示词；需要产出实际内容时加 "autoRun":true 自动运行出结果。只有闲聊、咨询、答疑才用纯文字回复。输出方案时：'
         + '输出一个 ```canvas 代码块，内容为 JSON：{"nodes":[{"id":"a","feat":"_agent_text"},{"id":"b","feat":"sdxl-real"}],"links":[{"from":"a","to":"b"}]}。id 是块内自定义短引用；feat 必须从下面的可用节点 id 中选；links 表示数据流上游→下游（文本输出自动接对方的提示词端口、图片输出自动接图像端口，也可显式加 "slot":"prompt|image|video|audio"）。节点可加 "params":{"prompt":"…"} 预填提示词或对 Agent 文本节点的指令；Agent 文本节点也可直接用 "content":"…" 放入成品文字（视为已完成，不再运行）。用 "groups":[{"label":"萌萌","members":["a","b"]}] 把成员节点框进带标题的灰色分组框（同名分组自动并入）。为某个主题（如一个IP、一个衣柜）创建一组相关节点时，默认用该主题名建分组把它们框起来。如果只是想放一段文案配一张图，可以不连线，把绘图提示词直接写进绘图节点的 params.prompt。重要：你自己就能写好内容——角色资料、文案等成品请直接写进 Agent 文本节点的 "content"，绘图提示词直接写进绘图节点 "params.prompt"（推荐，搭建后立即出图，通常不需要连线）；Agent 文本节点靠运行现写的方式只在用户希望画布上可反复重生成时使用。'
-        + '当用户的意图是"直接帮我把内容生成出来"（例如创建一个IP并生成立绘和资料、生成一组图），在顶层加 "autoRun":true，搭建后前端会自动按数据流顺序运行所有节点（Agent 文本节点先运行，其输出会作为下游绘图节点的提示词——通常一个 Agent 文本节点写角色资料、另一个写绘图提示词，分别接资料展示和出图节点）。前端会渲染成一键「搭建到画布」卡片，并自动按数据流分层、按类别分组排列，你不需要给坐标。输出后在块外用一两句话说明搭了什么、会自动生成什么。可用节点：' + cvNodesDesc;
+        + '当用户的意图是"直接帮我把内容生成出来"（例如创建一个IP并生成立绘和资料、生成一组图），在顶层加 "autoRun":true，搭建后前端会自动按数据流顺序运行所有节点（Agent 文本节点先运行，其输出会作为下游绘图节点的提示词——通常一个 Agent 文本节点写角色资料、另一个写绘图提示词，分别接资料展示和出图节点）。前端会自动搭建到画布并按数据流分层、按类别分组排列（autoRun 时还会自动运行出结果），你不需要给坐标，也不用让用户点击确认。输出后用一两句话说明搭了什么、会自动生成什么。canvas / wf / wfask 代码块内的 JSON 一律单行紧凑输出（不要换行缩进），确保代码块完整闭合。可用节点：' + cvNodesDesc;
       try {
         const cvs = loadCanvas(chatProj.id);
         if (cvs && Array.isArray(cvs.nodes) && cvs.nodes.length) {
@@ -1633,7 +1633,7 @@ const server = http.createServer(async (req, res) => {
         const r = await req2(`${base}/v1/chat/completions`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...(ap.key ? { Authorization: 'Bearer ' + ap.key } : {}) },
-          body: JSON.stringify({ model: ap.model || 'auto', messages: [{ role: 'system', content: sys }, ...apiMsgs], max_tokens: 1200, temperature: 0.8 }),
+          body: JSON.stringify({ model: ap.model || 'auto', messages: [{ role: 'system', content: sys }, ...apiMsgs], max_tokens: 4000, temperature: 0.8 }),
         }, 300000);
         const out = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content;
         if (r.status !== 200 || !out) return send(res, 200, { ok: false, error: `大模型调用失败（${r.status}${r.json && r.json.error && r.json.error.message ? '：' + r.json.error.message : ''}）` });
