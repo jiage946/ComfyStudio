@@ -1493,7 +1493,7 @@ function apCanvasHtml(raw) {
     let spec = null; try { spec = JSON.parse(m[1]); } catch { }
     if (spec && Array.isArray(spec.nodes) && spec.nodes.length) {
       const name = (f) => { const t = (typeof cvFeat === 'function' && cvFeat(String(f))) ? cvFeat(String(f)).title : null; return t || String(f); };
-      out += `<div class="ap-canvas"><b>🕸 画布方案</b><p>${spec.nodes.length} 个节点 · ${(spec.links || []).length} 条连线：${esc(spec.nodes.map(n => name(n.feat)).join('、'))}</p><button class="ap-canvas-build" data-c="${encodeURIComponent(JSON.stringify(spec))}">🔧 搭建到画布</button></div>`;
+      out += `<div class="ap-canvas"><b>🕸 画布方案</b><p>${spec.nodes.length} 个节点 · ${(spec.links || []).length} 条连线：${esc(spec.nodes.map(n => name(n.feat)).join('、'))}</p><button class="ap-canvas-build" data-c="${encodeURIComponent(JSON.stringify(spec))}">${spec.autoRun ? '▶ 搭建并自动运行' : '🔧 搭建到画布'}</button></div>`;
     } else out += esc(m[0]);
     last = m.index + m[0].length;
   }
