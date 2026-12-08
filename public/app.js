@@ -1576,11 +1576,23 @@ async function apSaveWfPref(j) {
     toast(r.ok ? '默认工作流已记住 ✓' : (r.error || '保存失败'), r.ok ? 'ok' : 'err');
   } catch { toast('保存失败', 'err'); }
 }
+function apWfAskHtml(raw) {
+  const re = /```wfask\s*\n?([\s\S]*?)```/g;
+  let out = '', last = 0, m;
+  while ((m = re.exec(raw))) {
+    out += apWfHtml(raw.slice(last, m.index));
+    let j = null; try { j = JSON.parse(m[1]); } catch { }
+    if (j && j.cat) out += `<div class="ap-wfask" data-cat="${encodeURIComponent(j.cat)}"><div class="ap-wfbtns"></div></div>`;
+    else out += esc(m[0]);
+    last = m.index + m[0].length;
+  }
+  return out + apWfHtml(raw.slice(last));
+}
 function apMsgHtml(txt) {
   const parts = String(txt).split(/```skill\s*\n?([\s\S]*?)```/g);
   let html = '';
   for (let i = 0; i < parts.length; i++) {
-    if (i % 2 === 0) { html += apWfHtml(parts[i]); continue; }
+    if (i % 2 === 0) { html += apWfAskHtml(parts[i]); continue; }
     let s = null; try { s = JSON.parse(parts[i]); } catch { }
     html += (s && s.name)
       ? `<div class="ap-skill"><b>⚡ ${esc(String(s.name).slice(0, 40))}</b>${s.desc ? `<p>${esc(String(s.desc).slice(0, 120))}</p>` : ''}<button class="ap-skill-save" data-s="${encodeURIComponent(JSON.stringify(s))}">💾 保存为技能</button></div>`
@@ -1597,6 +1609,20 @@ function apRender() {
   $$('.ap-code-use', box).forEach(b => b.onclick = () => { try { apApplyText(decodeURIComponent(b.dataset.t)); } catch { } });
   $$('.ap-canvas-build', box).forEach(b => b.onclick = () => { try { apBuildCanvas(JSON.parse(decodeURIComponent(b.dataset.c))).catch(() => toast('搭建失败', 'err')); } catch { toast('方案解析失败', 'err'); } });
   if (window._apWfQ && window._apWfQ.length) { const q = window._apWfQ; window._apWfQ = []; q.forEach(j => apSaveWfPref(j)); }
+  $$('.ap-wfask', box).forEach(el => {
+    if (el.dataset.done) return; el.dataset.done = '1';
+    const cat = decodeURIComponent(el.dataset.cat);
+    const opts = (state.features || []).filter(f => f.cat === cat && featOk(f));
+    const wrap = el.querySelector('.ap-wfbtns');
+    wrap.innerHTML = opts.map(o => `<button class="ap-wfbtn" data-id="${esc(o.id)}" data-t="${encodeURIComponent(o.title)}">${esc(o.icon || '')} ${esc(o.title)}</button>`).join('');
+    $$('button', wrap).forEach(b => b.onclick = () => {
+      $$('button', wrap).forEach(x => { x.disabled = true; });
+      b.classList.add('picked');
+      const ta = $('#apTa');
+      ta.value = '用 ' + decodeURIComponent(b.dataset.t) + '（' + b.dataset.id + '）';
+      $('#apSend').click();
+    });
+  });
   $$('.ap-skill-save', box).forEach(b => b.onclick = async () => {
     try {
       const s = JSON.parse(decodeURIComponent(b.dataset.s));
