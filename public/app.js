@@ -1563,7 +1563,6 @@ function apWfHtml(raw) {
     out += apCanvasHtml(raw.slice(last, m.index));
     let j = null; try { j = JSON.parse(m[1]); } catch { }
     if (j && j.cat && j.feat) {
-      (window._apWfQ = window._apWfQ || []).push(j);
       out += `<div class="ap-wfpref">✅ 已设为默认工作流，之后同类生成不再询问；说“换一个工作流”可随时更改</div>`;
     } else out += esc(m[0]);
     last = m.index + m[0].length;
@@ -1577,16 +1576,22 @@ async function apSaveWfPref(j) {
   } catch { toast('保存失败', 'err'); }
 }
 function apWfAskHtml(raw) {
+  let out = '', last = 0, m, any = false;
   const re = /```wfask\s*\n?([\s\S]*?)```/g;
-  let out = '', last = 0, m;
   while ((m = re.exec(raw))) {
+    any = true;
     out += apWfHtml(raw.slice(last, m.index));
     let j = null; try { j = JSON.parse(m[1]); } catch { }
     if (j && j.cat) out += `<div class="ap-wfask" data-cat="${encodeURIComponent(j.cat)}"><div class="ap-wfbtns"></div></div>`;
     else out += esc(m[0]);
     last = m.index + m[0].length;
   }
-  return out + apWfHtml(raw.slice(last));
+  out += apWfHtml(raw.slice(last));
+  if (!any && /(请选择|先选|选一个|用哪个|哪一个|选你?喜欢|选个)/.test(raw) && /(工作流|出图|模型)/.test(raw)) {
+    const cat = /视频|动画/.test(raw) ? 'video' : /(放大|超分|高清)/.test(raw) ? 'upscale' : /(编辑|改图|修图|穿上|换装|去背景)/.test(raw) ? 'edit' : 't2i';
+    out += `<div class="ap-wfask" data-cat="${cat}"><div class="ap-wfbtns"></div></div>`;
+  }
+  return out;
 }
 function apMsgHtml(txt) {
   const parts = String(txt).split(/```skill\s*\n?([\s\S]*?)```/g);
@@ -1608,7 +1613,6 @@ function apRender() {
   box.scrollTop = box.scrollHeight;
   $$('.ap-code-use', box).forEach(b => b.onclick = () => { try { apApplyText(decodeURIComponent(b.dataset.t)); } catch { } });
   $$('.ap-canvas-build', box).forEach(b => b.onclick = () => { try { apBuildCanvas(JSON.parse(decodeURIComponent(b.dataset.c))).catch(() => toast('搭建失败', 'err')); } catch { toast('方案解析失败', 'err'); } });
-  if (window._apWfQ && window._apWfQ.length) { const q = window._apWfQ; window._apWfQ = []; q.forEach(j => apSaveWfPref(j)); }
   $$('.ap-wfask', box).forEach(el => {
     if (el.dataset.done) return; el.dataset.done = '1';
     const cat = decodeURIComponent(el.dataset.cat);
@@ -1619,7 +1623,7 @@ function apRender() {
       $$('button', wrap).forEach(x => { x.disabled = true; });
       b.classList.add('picked');
       const ta = $('#apTa');
-      ta.value = '用 ' + decodeURIComponent(b.dataset.t) + '（' + b.dataset.id + '）';
+      ta.value = '我选择工作流：' + decodeURIComponent(b.dataset.t) + '（' + b.dataset.id + '）';
       $('#apSend').click();
     });
   });
@@ -1658,6 +1662,7 @@ async function apSend() {
   try {
     const r = await api('/api/chat', { method: 'POST', body: JSON.stringify({ canvasId: (typeof cvProjQ === 'function' && localStorage.getItem('cvProjId')) || undefined, messages: apMsgs.filter(m => !m.error).map(m => ({ role: m.role, content: m.send || m.content, img: m.img || undefined, skillIds: m.skillIds || undefined })).slice(-40) }) });
     if (r.ok && r.text) {
+      const wfRe = /```wf\s*\n?([\s\S]*?)```/g; let wm; while ((wm = wfRe.exec(r.text))) { try { const j = JSON.parse(wm[1]); if (j && j.cat && j.feat) apSaveWfPref(j); } catch { } }
       if (r.compacted && r.summary) { apMsgs = [{ role: 'assistant', content: r.summary, meta: true }, ...apMsgs.slice(-4)]; toast('🗜 上下文接近上限，已自动压缩早前对话', 'ok'); }
       apMsgs.push({ role: 'assistant', content: r.text });
     }
