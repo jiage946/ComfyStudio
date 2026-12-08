@@ -668,3 +668,5 @@ main:has(.cv-wrap) { max-width: none; padding: 0; }
 .cv-pmi.sep { border-top: 1px solid var(--line); padding: 0; margin: 5px 0; cursor: default; }
 .cv-pmi.sep:hover { background: none; }
 .cv-pmi.danger { color: #ff6b6b; }
+.cv-group { position: absolute; background: rgba(148, 156, 178, .07); border: 1.5px dashed rgba(148, 156, 178, .35); border-radius: 16px; z-index: 0; pointer-events: none; }
+.cv-group > span { position: absolute; top: -11px; left: 16px; background: var(--bg2); color: var(--tx2); font-size: 13px; font-weight: 600; padding: 1px 10px; border-radius: 8px; border: 1px solid var(--line); }

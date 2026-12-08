@@ -1509,34 +1509,50 @@ async function apBuildCanvas(spec) {
   defs.forEach(d => { const c = dep[d.id] || 0; (cols[c] = cols[c] || []).push(d); });
   Object.values(cols).forEach(col => col.sort((a, b) => String(cvFeat(a.feat).cat || '').localeCompare(String(cvFeat(b.feat).cat || '')) || String(a.feat).localeCompare(String(b.feat))));
   const baseX = CV.nodes.length ? CV.nodes.reduce((m, n) => Math.max(m, n.x + 420), -1e4) + 120 : 400;
+  const mkNode = (d, x, y) => {
+    const id = 'n' + (CV.seq++);
+    const node = { id, feat: String(d.feat), x, y, params: (d.params && typeof d.params === 'object') ? { ...d.params } : {}, uploads: {}, out: [], status: 'idle' };
+    if (d.content && cvFeat(node.feat).kind === 'agent_text') { node.out = [{ kind: 'text', content: String(d.content) }]; node.status = 'done'; }
+    CV.nodes.push(node);
+    return id;
+  };
   const map = {};
   const order = [];
-  Object.keys(cols).map(Number).sort((a, b) => a - b).forEach((c, ci) => {
-    cols[c].forEach((d, i) => {
-      const id = 'n' + (CV.seq++);
-      map[d.id] = id;
-      CV.nodes.push({ id, feat: String(d.feat), x: baseX + ci * 440, y: 200 + i * 400, params: (d.params && typeof d.params === 'object') ? { ...d.params } : {}, uploads: {}, out: [], status: 'idle' });
-      order.push(id);
+  if (!lks.length) {
+    defs.forEach((d, i) => { map[d.id] = mkNode(d, baseX + i * 440, 200); order.push(map[d.id]); });
+  } else {
+    Object.keys(cols).map(Number).sort((a, b) => a - b).forEach((c, ci) => {
+      cols[c].forEach((d, i) => { map[d.id] = mkNode(d, baseX + ci * 440, 200 + i * 400); order.push(map[d.id]); });
     });
-  });
+  }
   let linked = 0;
+  const resolve = (rid) => map[rid] || (cvNode(String(rid)) ? String(rid) : null);
   lks.forEach(l => {
-    const a = map[l.from], b = map[l.to]; if (!a || !b) return;
-    const kind = l.kind || (String(l.from) && String(map[l.from]) && defs.find(d => d.id === l.from)?.feat === '_agent_text' ? 'text' : 'image');
+    const a = resolve(l.from), b = resolve(l.to); if (!a || !b) return;
+    const srcN = cvNode(a);
+    const kind = l.kind || (srcN && (cvPrimary(srcN) === 'text' || srcN.feat === '_agent_text' || ['describe', 'tagger'].includes(cvFeat(srcN.feat)?.kind)) ? 'text' : 'image');
     const tn = cvNode(b); if (!tn) return;
     const slot = l.slot || (kind === 'text' ? 'prompt' : (cvFirstFreeSlot(tn, kind) || {}).slot);
     if (!slot) return;
     if (cvAddLink({ node: a, kind }, { node: b, slot }, true)) linked++;
   });
+  (Array.isArray(spec.groups) ? spec.groups : []).forEach(g => {
+    if (!g || !g.label) return;
+    const members = (g.members || []).map(resolve).filter(Boolean);
+    if (!members.length) return;
+    const ex = (CV.groups = CV.groups || []).find(x => x.label === String(g.label));
+    if (ex) ex.members = [...new Set([...ex.members, ...members])];
+    else CV.groups.push({ id: 'g' + CV.seq++, label: String(g.label).slice(0, 40), members });
+  });
   clearTimeout(CV.saveTimer);
-  try { await api('/api/canvas', { method: 'POST', body: JSON.stringify({ nodes: CV.nodes, links: CV.links, view: CV.view, seq: CV.seq }) }); } catch { }
+  try { await api('/api/canvas' + cvProjQ(), { method: 'POST', body: JSON.stringify({ nodes: CV.nodes, links: CV.links, groups: CV.groups, view: CV.view, seq: CV.seq }) }); } catch { }
   if (location.hash.startsWith('#/canvas')) { cvRenderNodes(); cvRenderDock(); }
   else location.hash = '#/canvas';
   toast(`已搭建 ${defs.length} 个节点 · ${linked} 条连线 ✓`, 'ok');
   if (spec.autoRun) {
     await new Promise(r => setTimeout(r, 1200));
     toast('🏃 开始自动运行…', 'ok');
-    for (const id of order) { const n = cvNode(id); if (n && CV.alive) { try { await cvRun(n); } catch { } } }
+    for (const id of order) { const n = cvNode(id); if (n && CV.alive && n.status !== 'done') { try { await cvRun(n); } catch { } } }
     toast('自动运行完成 ✓', 'ok');
   }
 }

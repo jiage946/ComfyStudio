@@ -1,7 +1,7 @@
 /* ============ Comfy Studio · 无限画布 v2（卡片 + 生成条 + 参数面板） ============ */
 'use strict';
 
-const CV = { nodes: [], links: [], view: { x: 80, y: 60, z: 1 }, seq: 1, loaded: false, alive: false, saveTimer: null, fetching: false, sel: null };
+const CV = { nodes: [], links: [], groups: [], view: { x: 80, y: 60, z: 1 }, seq: 1, loaded: false, alive: false, saveTimer: null, fetching: false, sel: null };
 /* 顶栏实际高度 → CSS 变量，画布高度 = 100dvh - 顶栏 */
 { const tb = document.querySelector('.topbar'); const setTb = () => tb && document.documentElement.style.setProperty('--tb-h', tb.offsetHeight + 'px'); setTb(); addEventListener('resize', setTb); }
 const cvFeat = (id) => id === '_agent_text' ? AGENT_FEAT : (state.features || []).find(f => f.id === id);
@@ -11,22 +11,24 @@ const cvNode = (id) => CV.nodes.find(n => n.id === id);
 const CV_COLORS = { image: '#7aa2ff', video: '#b78aff', audio: '#4ecdc4', text: '#ffd166' };
 const CV_W = 270;
 
+const cvProjQ = () => { const id = localStorage.getItem('cvProjId') || ''; return id ? '?id=' + encodeURIComponent(id) : ''; };
 function cvSave() {
   clearTimeout(CV.saveTimer);
   CV.saveTimer = setTimeout(() => {
-    api('/api/canvas', { method: 'POST', body: JSON.stringify({ nodes: CV.nodes, links: CV.links, view: CV.view, seq: CV.seq }) }).catch(() => {});
+    api('/api/canvas' + cvProjQ(), { method: 'POST', body: JSON.stringify({ nodes: CV.nodes, links: CV.links, groups: CV.groups, view: CV.view, seq: CV.seq }) }).catch(() => {});
   }, 800);
 }
 async function cvFetch() {
   if (CV.fetching) return; CV.fetching = true;
   try {
-    const r = await api('/api/canvas');
-    if (r.project) { CV.proj = r.project; const nm = $('#cvProjName'); if (nm) nm.textContent = r.project.name; }
+    const r = await api('/api/canvas' + cvProjQ());
+    if (r.project) { CV.proj = r.project; localStorage.setItem('cvProjId', r.project.id); const nm = $('#cvProjName'); if (nm) nm.textContent = r.project.name; }
     const c = r.canvas;
     if (c && Array.isArray(c.nodes)) {
       CV.nodes = c.nodes.filter(n => cvFeat(n.feat));
       CV.links = (c.links || []).filter(l => cvNode(l.from?.node) && cvNode(l.to?.node));
       CV.view = c.view || CV.view; CV.seq = c.seq || 1;
+      CV.groups = Array.isArray(c.groups) ? c.groups.filter(g => g && Array.isArray(g.members)) : [];
       CV.nodes.forEach(n => {
         n.params = n.params || {}; n.uploads = n.uploads || {}; n.out = n.out || [];
         if (n.status === 'run') { if (n.jobId) cvPoll(n); else n.status = 'idle'; }
@@ -240,6 +242,22 @@ function cvNodeHtml(n) {
     ${(() => { const ok = cvOutKind(n); return ok ? `<i class="cv-dot out" data-dir="out" data-kind="${ok}" style="border-color:${CV_COLORS[ok]}" title="${prim ? '拖我 → 引用生成' : '拖我 → 连线（运行后产出' + ({ text: '文本', image: '图片', video: '视频', audio: '音频' }[ok]) + '）'}"></i>` : ''; })()}
   </div>`;
 }
+function cvRenderGroups() {
+  const w = cvWorld(); if (!w) return;
+  w.querySelectorAll('.cv-group').forEach(g => g.remove());
+  for (const g of CV.groups || []) {
+    const els = (g.members || []).map(id => ({ n: cvNode(id), el: w.querySelector(`.cv-node[data-id="${id}"]`) })).filter(x => x.n && x.el);
+    if (!els.length) continue;
+    let x1 = 1e9, y1 = 1e9, x2 = -1e9, y2 = -1e9;
+    els.forEach(({ n, el }) => { x1 = Math.min(x1, n.x); y1 = Math.min(y1, n.y); x2 = Math.max(x2, n.x + el.offsetWidth); y2 = Math.max(y2, n.y + el.offsetHeight); });
+    const pad = 30;
+    const d = document.createElement('div');
+    d.className = 'cv-group';
+    d.style.cssText = `left:${x1 - pad}px;top:${y1 - pad - 20}px;width:${x2 - x1 + pad * 2}px;height:${y2 - y1 + pad * 2 + 20}px;`;
+    d.innerHTML = `<span>${esc(String(g.label || '分组')).slice(0, 40)}</span>`;
+    w.insertBefore(d, w.firstChild);
+  }
+}
 function cvRenderNodes() {
   const w = cvWorld(); if (!w) return;
   w.querySelectorAll('.cv-node').forEach(e => e.remove());
@@ -253,6 +271,7 @@ function cvRenderNodes() {
     cvBindNode(el, n);
   }
   cvRenderEdges();
+  cvRenderGroups();
 }
 function cvRenderOne(n) {
   const old = cvWorld()?.querySelector(`.cv-node[data-id="${n.id}"]`);
@@ -447,6 +466,7 @@ function cvBindNode(el, n) {
       n.x = ox + dx / CV.view.z; n.y = oy + dy / CV.view.z;
       el.style.left = n.x + 'px'; el.style.top = n.y + 'px';
       cvRenderEdges();
+      cvRenderGroups();
     };
     card.addEventListener('pointermove', mv);
     card.addEventListener('pointerup', () => {
@@ -524,6 +544,7 @@ function cvBindNode(el, n) {
 function cvDeleteNode(n) {
   CV.nodes = CV.nodes.filter(x => x.id !== n.id);
   CV.links = CV.links.filter(l => l.from.node !== n.id && l.to.node !== n.id);
+  CV.groups = (CV.groups || []).map(g => ({ ...g, members: (g.members || []).filter(m => m !== n.id) })).filter(g => g.members.length);
   if (CV.sel === n.id) CV.sel = null;
   cvSave(); cvRenderNodes(); cvRenderDock(); cvSettings(null);
 }

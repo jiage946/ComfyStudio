@@ -1313,15 +1313,16 @@ function loadProjects() {
 }
 function curProject() { const ps = loadProjects(); return ps.projects.find(p => p.id === ps.current); }
 function canvasFile(id) { return path.join(CANVAS_DIR, String(id).replace(/[^a-z0-9_-]/gi, '') + '.json'); }
-function loadCanvas() {
-  try { return JSON.parse(fs.readFileSync(canvasFile(loadProjects().current), 'utf8')); } catch { return null; }
+function loadCanvas(id) {
+  try { return JSON.parse(fs.readFileSync(canvasFile(id || loadProjects().current), 'utf8')); } catch { return null; }
 }
-function saveCanvas(data) {
+function saveCanvas(data, id) {
   const s = JSON.stringify(data);
   if (s.length > 3 * 1024 * 1024) throw httpErr(413, '画布数据过大');
-  const p = curProject(); if (p) p.updated = Date.now();
+  const targetId = id && loadProjects().projects.some(x => x.id === id) ? id : loadProjects().current;
+  const p = loadProjects().projects.find(x => x.id === targetId); if (p) p.updated = Date.now();
   persistProjects();
-  const f = canvasFile(loadProjects().current);
+  const f = canvasFile(targetId);
   fsp.mkdir(CANVAS_DIR, { recursive: true })
     .then(() => fsp.writeFile(f, s))
     .catch(e => log('canvas save fail', e.message));
@@ -1576,7 +1577,25 @@ const server = http.createServer(async (req, res) => {
       }
       const cvNodesDesc = FEATURES.map(f => f.id + '=' + f.title).join('；') + '；_agent_text=Agent文本（用大模型生成提示词）';
       sys += '\n\n【画布操作】你的核心定位：用户和你聊天，你把 TA 的需求通过画布实现出来。当用户表达任何创作/生成需求（要图、海报、立绘、视频、音乐、配音、3D、放大修图、去背景、写提示词、写资料文案等），优先直接给出画布方案把需求做出来，而不是只回一段文字提示词；需要产出实际内容时加 "autoRun":true 自动运行出结果。只有闲聊、咨询、答疑才用纯文字回复。输出方案时：'
-        + '输出一个 ```canvas 代码块，内容为 JSON：{"nodes":[{"id":"a","feat":"_agent_text"},{"id":"b","feat":"sdxl-real"}],"links":[{"from":"a","to":"b"}]}。id 是块内自定义短引用；feat 必须从下面的可用节点 id 中选；links 表示数据流上游→下游（文本输出自动接对方的提示词端口、图片输出自动接图像端口，也可显式加 "slot":"prompt|image|video|audio"）。节点可加 "params":{"prompt":"…"} 预填提示词或对 Agent 文本节点的指令。当用户的意图是"直接帮我把内容生成出来"（例如创建一个IP并生成立绘和资料、生成一组图），在顶层加 "autoRun":true，搭建后前端会自动按数据流顺序运行所有节点（Agent 文本节点先运行，其输出会作为下游绘图节点的提示词——通常一个 Agent 文本节点写角色资料、另一个写绘图提示词，分别接资料展示和出图节点）。前端会渲染成一键「搭建到画布」卡片，并自动按数据流分层、按类别分组排列，你不需要给坐标。输出后在块外用一两句话说明搭了什么、会自动生成什么。可用节点：' + cvNodesDesc;
+        + '输出一个 ```canvas 代码块，内容为 JSON：{"nodes":[{"id":"a","feat":"_agent_text"},{"id":"b","feat":"sdxl-real"}],"links":[{"from":"a","to":"b"}]}。id 是块内自定义短引用；feat 必须从下面的可用节点 id 中选；links 表示数据流上游→下游（文本输出自动接对方的提示词端口、图片输出自动接图像端口，也可显式加 "slot":"prompt|image|video|audio"）。节点可加 "params":{"prompt":"…"} 预填提示词或对 Agent 文本节点的指令；Agent 文本节点也可直接用 "content":"…" 放入成品文字（视为已完成，不再运行）。用 "groups":[{"label":"萌萌","members":["a","b"]}] 把成员节点框进带标题的灰色分组框（同名分组自动并入）。为某个主题（如一个IP、一个衣柜）创建一组相关节点时，默认用该主题名建分组把它们框起来。如果只是想放一段文案配一张图，可以不连线，把绘图提示词直接写进绘图节点的 params.prompt。重要：你自己就能写好内容——角色资料、文案等成品请直接写进 Agent 文本节点的 "content"，绘图提示词直接写进绘图节点 "params.prompt"（推荐，搭建后立即出图，通常不需要连线）；Agent 文本节点靠运行现写的方式只在用户希望画布上可反复重生成时使用。'
+        + '当用户的意图是"直接帮我把内容生成出来"（例如创建一个IP并生成立绘和资料、生成一组图），在顶层加 "autoRun":true，搭建后前端会自动按数据流顺序运行所有节点（Agent 文本节点先运行，其输出会作为下游绘图节点的提示词——通常一个 Agent 文本节点写角色资料、另一个写绘图提示词，分别接资料展示和出图节点）。前端会渲染成一键「搭建到画布」卡片，并自动按数据流分层、按类别分组排列，你不需要给坐标。输出后在块外用一两句话说明搭了什么、会自动生成什么。可用节点：' + cvNodesDesc;
+      try {
+        const cvs = loadCanvas();
+        if (cvs && Array.isArray(cvs.nodes) && cvs.nodes.length) {
+          const nd = cvs.nodes.map(n => {
+            const f = FEATURES.find(x => x.id === n.feat) || (n.feat === '_agent_text' ? { title: 'Agent文本' } : null);
+            const o = (n.out || [])[0];
+            let st = '空';
+            if (o && o.kind === 'text') st = '已有文本「' + String(o.content || '').replace(/\s+/g, ' ').slice(0, 40) + '」';
+            else if (o && o.kind === 'image') st = '已生成图片';
+            else if (o && o.kind === 'video') st = '已生成视频';
+            else if (o) st = '已有' + o.kind + '输出';
+            return n.id + '（' + (f ? f.title : n.feat) + '，' + st + '）';
+          }).join('；');
+          const gd = (Array.isArray(cvs.groups) ? cvs.groups : []).map(g => '「' + g.label + '」含 ' + g.members.join('、')).join('；');
+          sys += '\n\n【当前画布状态】' + nd + (gd ? '。分组：' + gd : '') + '。基于已有内容继续创作时（如"让萌萌穿上…"要复用已有立绘），在 links 的 from 里直接引用上面的已有节点 id；用 groups 把相关节点框进带标题的灰色分组；已存在且仍满足需求的节点不要重复创建。';
+        }
+      } catch { }
       if (AGENT_SYS) sys += `\n\n以下是用户对助手的长期设定，始终优先遵守：\n${AGENT_SYS}`;
       sys += '\n\n当用户希望把某个做法、配方或提示词模板保存为「技能」时，输出一个 ```skill 围栏代码块，内容为 JSON：{"name":"技能名","desc":"一句话说明","content":"具体做法/模板"}，并告诉用户点卡片上的保存按钮即可存入技能库；普通对话不要输出该代码块。';
       /* 上下文超过预算 90% → 自动把旧对话压缩成摘要，仅保留最近 4 条原文（预算=供应商上下文长度，未知按 12000） */
@@ -1664,11 +1683,11 @@ const server = http.createServer(async (req, res) => {
       const nm = await uploadToComfy(String(body.name).replace(/[^\w.\-一-龥]/g, '_'), body.b64);
       return send(res, 200, { ok: true, name: nm });
     }
-    if (p === '/api/canvas' && req.method === 'GET') { const cp = curProject(); return send(res, 200, { ok: true, canvas: loadCanvas(), project: { id: cp.id, name: cp.name } }); }
+    if (p === '/api/canvas' && req.method === 'GET') { const u2 = new URL(req.url, 'http://x'); const pid = String(u2.searchParams.get('id') || ''); const ps = loadProjects(); const hit = ps.projects.find(x => x.id === pid); const cp = hit || curProject(); return send(res, 200, { ok: true, canvas: loadCanvas(hit ? cp.id : undefined), project: { id: cp.id, name: cp.name } }); }
     if (p === '/api/canvas' && req.method === 'POST') {
       const body = await readBody(req);
       if (!body || !Array.isArray(body.nodes) || !Array.isArray(body.links)) return send(res, 400, { ok: false, error: '画布数据格式错误' });
-      saveCanvas({ nodes: body.nodes, links: body.links, view: body.view || { x: 0, y: 0, z: 1 }, seq: body.seq || 1 });
+      saveCanvas({ nodes: body.nodes, links: body.links, groups: Array.isArray(body.groups) ? body.groups.slice(0, 40) : [], view: body.view || { x: 0, y: 0, z: 1 }, seq: body.seq || 1 }, new URL(req.url, 'http://x').searchParams.get('id') || undefined);
       return send(res, 200, { ok: true });
     }
     if (p === '/api/projects' && req.method === 'GET') { const ps = loadProjects(); return send(res, 200, { ok: true, current: ps.current, projects: ps.projects.sort((a, b) => b.updated - a.updated) }); }
