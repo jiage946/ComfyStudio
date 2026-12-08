@@ -6,7 +6,7 @@
 <title>Comfy Studio · AI 创作工坊</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎨</text></svg>">
 <style>[hidden]{display:none!important}</style>
-<link rel="stylesheet" href="/style.css?v=74">
+<link rel="stylesheet" href="/style.css?v=75">
 </head>
 <body>
 <div class="bg-glow"></div>
@@ -60,7 +60,7 @@
       <label class="set-lab">🤖 Agent 供应商 <small style="color:var(--tx3)">任何 OpenAI 兼容 API：DeepSeek、Moonshot、SiliconFlow、Ollama、本地大模型… · 供右侧 🤖 助手使用</small></label>
       <div id="pvList" class="pv-list"></div>
       <div style="margin:2px 0 4px"><button class="btn ghost sm" id="pvAdd">＋ 添加供应商</button></div>
-      <label class="set-lab">显存联动（大模型与 ComfyUI 共用这张显卡时开启）</label>
+      <label class="set-lab">显存联动（共用一张显卡时开启）</label>
       <label class="set-switch"><input type="checkbox" id="setAssist"><span class="sw"></span><span>开启后显示「清显存 / 收回显存」按钮，运行时自动让位腾显存；大模型用远程 API 就不用开</span></label>
       <div id="setVramWrap">
         <label class="set-lab">显存让位接口 <small style="color:var(--tx3)">POST · 带下方 SK。用别的大模型时填它自己的释放/恢复接口；留空 = 按让位方式自动调用服务地址（Strata 协议）</small></label>
@@ -121,7 +121,7 @@
 
 <div class="toasts" id="toasts"></div>
 
-<script src="/app.js?v=74"></script>
-<script src="/canvas.js?v=74"></script>
+<script src="/app.js?v=75"></script>
+<script src="/canvas.js?v=75"></script>
 </body>
 </html>
