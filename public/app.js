@@ -1372,15 +1372,21 @@ let apFiles = [];
 let apSkills = [];
 let apMenuIdx = 0, apMenuList = [];
 const AP_TEXT_RE = /\.(txt|md|markdown|json|jsonl|json5|csv|tsv|srt|vtt|log|ini|toml|ya?ml|xml|html?|css|scss|js|ts|jsx|tsx|py|java|c|h|cpp|hpp|cs|go|rs|rb|php|sh|bat|ps1|sql|code|prompt|workflow)$/i;
-function apRenderChips() {
-  const box = $('#apChips'); if (!box) return;
+function apRenderPrev() {
+  const box = $('#apPrev'); if (!box) return;
   const items = [
+    ...apFiles.map((f, i) => {
+      const rm = `<b data-k="f" data-i="${i}" title="移除">✕</b>`;
+      const name = `<span class="ap-pv-n">${esc(f.name)}</span>`;
+      if ((f.kind === 'image' || f.kind === 'video') && (f.dataUrl || f.thumb)) return `<div class="ap-pv">${rm}<img src="${f.thumb || f.dataUrl}" alt="">${name}</div>`;
+      const ico = f.kind === 'video' ? '▶️' : f.kind === 'zip' ? '🗜️' : f.kind === 'text' ? '📄' : '📎';
+      return `<div class="ap-pv">${rm}<div class="ap-pv-ico">${ico}</div>${name}</div>`;
+    }),
     ...apSkills.map((s, i) => `<span class="ap-chip skill">⚡ ${esc(s.name)}<b data-k="s" data-i="${i}">✕</b></span>`),
-    ...apFiles.map((f, i) => `<span class="ap-chip">📎 ${esc(f.name)}${f.text ? '' : f.dataUrl ? '·图' : '·引用'}<b data-k="f" data-i="${i}">✕</b></span>`),
   ];
   box.innerHTML = items.join('');
   box.hidden = !items.length;
-  $$('b', box).forEach(b => b.onclick = () => { if (b.dataset.k === 's') apSkills.splice(+b.dataset.i, 1); else apFiles.splice(+b.dataset.i, 1); apRenderChips(); });
+  $$('b', box).forEach(b => b.onclick = () => { if (b.dataset.k === 's') apSkills.splice(+b.dataset.i, 1); else apFiles.splice(+b.dataset.i, 1); apRenderPrev(); });
 }
 async function apInflate(data) { const ds = new DecompressionStream('deflate-raw'); return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(ds)).arrayBuffer()); }
 async function apUnzip(u8) {
@@ -1404,24 +1410,40 @@ async function apUnzip(u8) {
     return out;
   } catch { return null; }
 }
+async function apVideoThumb(f) {
+  try {
+    const url = URL.createObjectURL(f);
+    const v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.src = url;
+    await new Promise(r => { v.onloadeddata = () => { v.currentTime = Math.min(1, (v.duration || 2) / 2); setTimeout(r, 1200); }; v.onerror = r; setTimeout(r, 2500); });
+    const c = document.createElement('canvas'); c.width = 112; c.height = 63;
+    c.getContext('2d').drawImage(v, 0, 0, 112, 63);
+    URL.revokeObjectURL(url);
+    const t = c.toDataURL('image/jpeg', 0.6);
+    return t.length > 200 ? t : null;
+  } catch { return null; }
+}
 async function apReadFile(f) {
   if (/^image\//.test(f.type) || /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i.test(f.name)) {
-    if (f.size > 3 * 1024 * 1024) return { name: f.name, note: '（图片超过 3MB，仅引用文件名）' };
+    if (f.size > 3 * 1024 * 1024) return { kind: 'image', name: f.name, note: '（图片超过 3MB，仅引用文件名）' };
     const dataUrl = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
-    return { name: f.name, dataUrl };
+    return { kind: 'image', name: f.name, dataUrl };
+  }
+  if (/^video\//.test(f.type) || /\.(mp4|webm|mov|mkv|avi)$/i.test(f.name)) {
+    return { kind: 'video', name: f.name, thumb: await apVideoThumb(f), note: `（视频 ${Math.max(1, Math.round(f.size / 1024 / 1024))}MB，模型无法直接观看；可按文件名讨论或告诉我要怎么处理）` };
   }
   if (AP_TEXT_RE.test(f.name) || /^text\//.test(f.type)) {
     const t = await f.text();
-    return { name: f.name, text: t.length > 20000 ? t.slice(0, 20000) + '\n…（内容过长已截断）' : t };
+    return { kind: 'text', name: f.name, lines: t.split('\n').length, text: t.length > 20000 ? t.slice(0, 20000) + '\n…（内容过长已截断）' : t };
   }
   if (/\.zip$/i.test(f.name) && f.size < 10 * 1024 * 1024) {
     const files = await apUnzip(new Uint8Array(await f.arrayBuffer()));
-    if (!files) return { name: f.name, note: '（压缩包解析失败）' };
+    if (!files) return { kind: 'file', name: f.name, note: '（压缩包解析失败）' };
     let out = `压缩包内含 ${files.length} 个文件：\n` + files.map(x => '  ' + x.name).join('\n').slice(0, 1500);
     for (const x of files.filter(x => AP_TEXT_RE.test(x.name)).slice(0, 6)) out += `\n--- ${x.name} ---\n${x.text.slice(0, 6000)}`;
-    return { name: f.name, text: out.slice(0, 24000) };
+    return { kind: 'zip', name: f.name, nFiles: files.length, text: out.slice(0, 24000) };
   }
-  return { name: f.name, note: `（${Math.max(1, Math.round(f.size / 1024))}KB ${f.type || '文件'}，模型无法直接读取内容；可作为素材按文件名讨论，如需处理请告诉我要做什么）` };
+  return { kind: 'file', name: f.name, note: `（${Math.max(1, Math.round(f.size / 1024))}KB ${f.type || '文件'}，模型无法直接读取内容；可作为素材按文件名讨论，如需处理请告诉我要做什么）` };
 }
 async function apOpenMenu(q = '') {
   if (!apOpenMenu.cache) { try { apOpenMenu.cache = (await api('/api/skills')).skills || []; } catch { apOpenMenu.cache = []; } }
@@ -1442,7 +1464,7 @@ function apPickSkill(i) {
   const ta = $('#apTa');
   ta.value = ta.value.replace(/(^|\s)\/[^\s\/]*$/, '$1');
   $('#apMenu').hidden = true;
-  apRenderChips(); ta.focus();
+  apRenderPrev(); ta.focus();
 }
 
 /* ---------------- Agent 聊天面板（右侧常驻，模型走设置 → Agent 大模型） ---------------- */
@@ -1500,7 +1522,7 @@ async function apSend() {
   const img = apFiles.map(f => f.dataUrl).filter(Boolean)[0] || null;
   const skillIds = apSkills.map(s => s.id);
   apMsgs.push({ role: 'user', content: t || '（见附件）', files: apFiles.map(f => f.name), skills: apSkills.map(s => s.name), send: sendText, img, skillIds });
-  apFiles = []; apSkills = []; apRenderChips();
+  apFiles = []; apSkills = []; apRenderPrev();
   ta.value = '';
   apBusy = true; apRender();
   try {
@@ -1533,7 +1555,7 @@ function wireAgentPanel() {
       try { apFiles.push(await apReadFile(f)); } catch { toast(`「${f.name}」读取失败`, 'err'); }
     }
     $('#apFileIn').value = '';
-    apRenderChips();
+    apRenderPrev();
   };
   $('#apSkill').onclick = () => apOpenMenu('');
   const ta = $('#apTa');
