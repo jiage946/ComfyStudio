@@ -205,7 +205,7 @@ function renderStudio() {
     <button class="hist-tab" id="histTab">🗂 生成历史</button>
     <aside class="hist-side" id="histSide">
       <div class="hs-head"><b>🗂 生成历史</b><button class="mini-btn" id="histClose">✕ 收起</button></div>
-      <div class="hs-tip">拖图片到上传槽即可作为输入</div>
+      <div class="hs-tip">拖图片/视频/音频到上传槽即可作为输入</div>
       <div class="hist-list" id="histList"><span style="color:var(--tx3);font-size:11px">加载中…</span></div>
     </aside>
     <div class="studio">
@@ -228,6 +228,7 @@ function renderStudio() {
         ${showPrompt ? `
         <div class="field"><label>${f.kind === 'svd' ? '提示词（SVD 不读文本，可留空）' : esc(f.promptLabel || '提示词')}</label>
           <textarea id="prompt" placeholder="${esc(f.promptPlaceholder || '用文字描述你想生成的画面，中英文皆可…')}">${esc(F.prompt)}</textarea>
+          <button type="button" class="btn ghost sm polish-btn" id="polishBtn" title="用大模型润色 / 丰富当前提示词">✨ 优化提示词</button>
         </div>` : ''}
 
         ${f.lyrics ? `
@@ -471,17 +472,21 @@ async function loadHistSide() {
       const img = e.results.find(x => x.kind === 'image');
       const vid = e.results.find(x => x.kind === 'video');
       const th = img || vid;
-      return `<div class="hitem ${img ? '' : 'nodrag'}" data-id="${e.id}" ${img ? 'draggable="true"' : ''}>
-        ${img ? `<img src="${fileUrl(img)}" loading="lazy">` : vid ? `<video src="${fileUrl(vid)}" muted preload="metadata"></video>` : `<div class="hicon">${{ model: '🧊', audio: '🎵' }[e.results[0].kind] || '📝'}</div>`}
+      return `<div class="hitem" data-id="${e.id}" ${th || e.results.find(x => x.kind === 'audio') ? 'draggable="true"' : ''}>
+        ${img ? `<img src="${fileUrl(img)}" loading="lazy" draggable="false">` : vid ? `<video src="${fileUrl(vid)}" muted preload="metadata" draggable="false"></video>` : `<div class="hicon">${{ model: '🧊', audio: '🎵' }[e.results[0].kind] || '📝'}</div>`}
         <div class="cap">${esc(e.featureTitle || e.feature)} · ${fmtTime(e.createdAt)}</div>
       </div>`;
     }).join('');
     $$('.hitem', box).forEach(el => {
       const e = items.find(x => x.id === el.dataset.id);
       const img = e.results.find(x => x.kind === 'image');
+      const vid = e.results.find(x => x.kind === 'video');
+      const aud = e.results.find(x => x.kind === 'audio');
+      const res = img || vid || aud;
       el.addEventListener('dragstart', ev => {
-        if (!img) { ev.preventDefault(); return; }
-        ev.dataTransfer.setData('text/studio-img', JSON.stringify({ name: img.name, subfolder: img.subfolder }));
+        if (!res) { ev.preventDefault(); return; }
+        ev.dataTransfer.setData('text/studio-ref', JSON.stringify({ name: res.name, subfolder: res.subfolder, kind: res.kind }));
+        if (img) ev.dataTransfer.setData('text/studio-img', JSON.stringify({ name: img.name, subfolder: img.subfolder }));
         ev.dataTransfer.effectAllowed = 'copy';
         el.classList.add('drag');
       });
@@ -503,9 +508,15 @@ function updateZonePreview(slot) {
   }
 }
 
-async function applyHistoryToSlot(slot, ref) {
+async function applyHistoryToSlot(slot, ref, isVid = false, isAud = false) {
   try {
+    const ext = (ref.name.match(/\.(\w+)$/) || [, ''])[1].toLowerCase();
+    const kind = ref.kind || (['mp4', 'webm', 'mov', 'mkv'].includes(ext) ? 'video' : ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'opus'].includes(ext) ? 'audio' : 'image');
+    if (isVid && kind !== 'video') return toast('这个槽需要视频素材 🎬', 'err');
+    if (isAud && kind !== 'audio' && kind !== 'video') return toast('这个槽需要音频素材 🎵', 'err');
+    if (!isVid && !isAud && kind !== 'image') return toast('视频/音频请拖到对应的上传槽', 'err');
     const blob = await (await fetch(fileUrl(ref))).blob();
+    if (kind !== 'image') return handleFile(new File([blob], ref.name, { type: blob.type || kind + '/' + ext }), slot, isVid, isAud);
     const dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
     const dims = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res({ w: im.naturalWidth, h: im.naturalHeight }); im.onerror = rej; im.src = dataUrl; });
     state.uploads[slot] = { dataUrl, w: dims.w, h: dims.h, name: ref.name.replace(/\.\w+$/, '.png') };
@@ -572,6 +583,18 @@ function wireForm(f) {
 
   $('#backHome').onclick = () => location.hash = '/';
   on('prompt', 'input', e => set('prompt', e.target.value));
+  on('polishBtn', 'click', async () => {
+    const ta = $('#prompt'); if (!ta) return;
+    const t = (ta.value || '').trim();
+    if (!t) return toast('先写点内容再优化 ✍️', 'err');
+    const btn = $('#polishBtn'); btn.disabled = true; btn.textContent = '✨ 优化中…（首次调用大模型加载约 1 分钟）';
+    try {
+      const r = await api('/api/polish', { method: 'POST', body: JSON.stringify({ text: t }) });
+      if (r.ok && r.text) { ta.value = r.text; set('prompt', r.text); toast('✨ 提示词已优化', 'ok'); }
+      else toast('优化失败：' + (r.error || '未知错误'), 'err');
+    } catch (e) { toast('优化失败：' + e.message, 'err'); }
+    btn.disabled = false; btn.textContent = '✨ 优化提示词';
+  });
   on('negative', 'input', e => set('negative', e.target.value));
   on('model', 'change', e => set('model', e.target.value));
   on('frames', 'change', e => set('frames', +e.target.value));
@@ -679,8 +702,8 @@ function wireForm(f) {
     zone.ondragleave = () => zone.classList.remove('dropover');
     zone.ondrop = e => {
       e.preventDefault(); zone.classList.remove('dropover');
-      const hist = e.dataTransfer.getData('text/studio-img');
-      if (hist && !isVid && !isAud) { try { applyHistoryToSlot(slot, JSON.parse(hist)); } catch { } return; }
+      const hist = e.dataTransfer.getData('text/studio-ref') || e.dataTransfer.getData('text/studio-img');
+      if (hist) { try { applyHistoryToSlot(slot, JSON.parse(hist), isVid, isAud); } catch { } return; }
       if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0], slot, isVid, isAud);
     };
     fin.onchange = () => fin.files[0] && handleFile(fin.files[0], slot, isVid, isAud);

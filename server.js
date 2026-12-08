@@ -1093,7 +1093,7 @@ const BUILD = {
       '5': { class_type: 'RelayVSRConditioning', inputs: { model: ['3', 0], images: ['2', 0] } },
       '6': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['5', 0] } },
       '7': { class_type: 'KSampler', inputs: { ...seedIn(p), steps: 1, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise: 1, model: ['3', 0], positive: ['5', 0], negative: ['6', 0], latent_image: ['5', 1] } },
-      '8': { class_type: 'VAEDecode', inputs: { samples: ['7', 0], vae: ['4', 0] } },
+      '8': { class_type: 'VSRDecode', inputs: { vae: ['4', 0], samples: ['7', 0], images: ['2', 0], detail: 1 } },
       '9': { class_type: 'CreateVideo', inputs: { images: ['8', 0], fps: ['2', 2] } },
       '10': { class_type: 'SaveVideo', inputs: { video: ['9', 0], filename_prefix: `studio/${f.id}`, format: 'auto' } },
     };
@@ -1445,6 +1445,23 @@ const server = http.createServer(async (req, res) => {
     }
     /* 大模型（Strata）显存切换：check 检测 / free 让位给 ComfyUI / take 收回。
        reserve_mib 语义 = 为其它程序留出的空闲显存 MiB（0 = 引擎全部收回） */
+    if (p === '/api/polish' && req.method === 'POST') {
+      const body = await readBody(req);
+      const text = String(body?.text || '').trim();
+      if (!text) return send(res, 200, { ok: false, error: '先写点内容再优化' });
+      if (!STRATA) return send(res, 200, { ok: false, error: '请先在设置里配置大模型 API 地址' });
+      const sys = '你是 AI 绘画/视频生成的提示词优化助手。把用户输入改写为更出色的画面提示词：保留主体与原意，补充镜头、光线、构图、风格、质感与氛围细节；跟随用户使用的语言（中文进中文出，英文进英文出）；直接输出优化后的提示词本身，不要解释、不要引号、不要前缀或编号，总长度不超过 150 字。';
+      try {
+        const r = await req2(`${STRATA}/v1/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(STRATA_KEY ? { Authorization: 'Bearer ' + STRATA_KEY } : {}) },
+          body: JSON.stringify({ model: 'auto', messages: [{ role: 'system', content: sys }, { role: 'user', content: text }], max_tokens: 600, temperature: 0.8 }),
+        }, 300000);
+        const out = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content;
+        if (r.status !== 200 || !out) return send(res, 200, { ok: false, error: `大模型调用失败（${r.status}${r.json && r.json.error && r.json.error.message ? '：' + r.json.error.message : ''}）` });
+        return send(res, 200, { ok: true, text: String(out).trim() });
+      } catch (e) { return send(res, 200, { ok: false, error: '大模型无响应：' + e.message }); }
+    }
     if (p === '/api/vram' && req.method === 'POST') {
       const body = await readBody(req);
       const act = body?.action;

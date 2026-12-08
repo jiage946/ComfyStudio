@@ -6,7 +6,7 @@
 <title>Comfy Studio · AI 创作工坊</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎨</text></svg>">
 <style>[hidden]{display:none!important}</style>
-<link rel="stylesheet" href="/style.css?v=62">
+<link rel="stylesheet" href="/style.css?v=65">
 </head>
 <body>
 <div class="bg-glow"></div>
@@ -55,14 +55,14 @@
         <input id="setUrl" type="text" placeholder="http://127.0.0.1:8188" spellcheck="false">
         <button class="btn ghost sm" id="setTest">🔌 测试连接</button>
       </div>
+      <label class="set-lab">大模型 API 地址 <small style="color:var(--tx3)">OpenAI 兼容 · 用于「✨ 提示词优化」；显存联动开启时也用于让位协调</small></label>
+      <div class="set-row">
+        <input id="setStrata" class="set-url" placeholder="http://192.168.3.3:8836" spellcheck="false">
+        <input id="setStrataKey" class="set-url" type="password" placeholder="API key（可选）" spellcheck="false">
+      </div>
       <label class="set-lab">显存联动（大模型与 ComfyUI 共用这张显卡时开启）</label>
       <label class="set-switch"><input type="checkbox" id="setAssist"><span class="sw"></span><span>开启后显示「清显存 / 收回显存」按钮，运行时自动让位腾显存；大模型用远程 API 就不用开</span></label>
       <div id="setVramWrap">
-        <label class="set-lab">大模型（Strata）API 地址</label>
-        <div class="set-row">
-          <input id="setStrata" class="set-url" placeholder="http://192.168.3.3:8836" spellcheck="false">
-          <input id="setStrataKey" class="set-url" type="password" placeholder="API key（可选）" spellcheck="false">
-        </div>
         <label class="set-lab">显存让位方式（点运行时大模型如何给 ComfyUI 腾显存）</label>
         <div class="set-seg" id="setMode">
           <button type="button" data-m="elastic" class="on">🧠 智能收缩</button>
@@ -95,7 +95,7 @@
 
 <div class="toasts" id="toasts"></div>
 
-<script src="/app.js?v=62"></script>
-<script src="/canvas.js?v=62"></script>
+<script src="/app.js?v=65"></script>
+<script src="/canvas.js?v=65"></script>
 </body>
 </html>
