@@ -1510,11 +1510,13 @@ async function apBuildCanvas(spec) {
   Object.values(cols).forEach(col => col.sort((a, b) => String(cvFeat(a.feat).cat || '').localeCompare(String(cvFeat(b.feat).cat || '')) || String(a.feat).localeCompare(String(b.feat))));
   const baseX = CV.nodes.length ? CV.nodes.reduce((m, n) => Math.max(m, n.x + 420), -1e4) + 120 : 400;
   const map = {};
+  const order = [];
   Object.keys(cols).map(Number).sort((a, b) => a - b).forEach((c, ci) => {
     cols[c].forEach((d, i) => {
       const id = 'n' + (CV.seq++);
       map[d.id] = id;
-      CV.nodes.push({ id, feat: String(d.feat), x: baseX + ci * 440, y: 200 + i * 400, params: {}, uploads: {}, out: [], status: 'idle' });
+      CV.nodes.push({ id, feat: String(d.feat), x: baseX + ci * 440, y: 200 + i * 400, params: (d.params && typeof d.params === 'object') ? { ...d.params } : {}, uploads: {}, out: [], status: 'idle' });
+      order.push(id);
     });
   });
   let linked = 0;
@@ -1531,6 +1533,12 @@ async function apBuildCanvas(spec) {
   if (location.hash.startsWith('#/canvas')) { cvRenderNodes(); cvRenderDock(); }
   else location.hash = '#/canvas';
   toast(`已搭建 ${defs.length} 个节点 · ${linked} 条连线 ✓`, 'ok');
+  if (spec.autoRun) {
+    await new Promise(r => setTimeout(r, 1200));
+    toast('🏃 开始自动运行…', 'ok');
+    for (const id of order) { const n = cvNode(id); if (n && CV.alive) { try { await cvRun(n); } catch { } } }
+    toast('自动运行完成 ✓', 'ok');
+  }
 }
 function apMsgHtml(txt) {
   const parts = String(txt).split(/```skill\s*\n?([\s\S]*?)```/g);

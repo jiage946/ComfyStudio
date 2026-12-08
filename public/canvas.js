@@ -339,7 +339,7 @@ async function cvRun(n) {
   if (pl) {
     const t = (cvNode(pl.from.node)?.out || []).find(r => r.kind === 'text');
     if (!t) { toast('📝 上游文本节点还没有输出，先运行它', 'err'); return; }
-    p.prompt = t.content || '';
+    p.prompt = String(t.content || '').replace(/```[a-zA-Z]*\n?/g, '').replace(/```\s*$/g, '').trim();
   }
   const refs = {};
   for (const s of cvSlots(n)) {
