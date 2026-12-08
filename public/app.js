@@ -1556,11 +1556,31 @@ async function apBuildCanvas(spec) {
     toast('自动运行完成 ✓', 'ok');
   }
 }
+function apWfHtml(raw) {
+  const re = /```wf\s*\n?([\s\S]*?)```/g;
+  let out = '', last = 0, m;
+  while ((m = re.exec(raw))) {
+    out += apCanvasHtml(raw.slice(last, m.index));
+    let j = null; try { j = JSON.parse(m[1]); } catch { }
+    if (j && j.cat && j.feat) {
+      (window._apWfQ = window._apWfQ || []).push(j);
+      out += `<div class="ap-wfpref">✅ 已设为默认工作流，之后同类生成不再询问；说“换一个工作流”可随时更改</div>`;
+    } else out += esc(m[0]);
+    last = m.index + m[0].length;
+  }
+  return out + apCanvasHtml(raw.slice(last));
+}
+async function apSaveWfPref(j) {
+  try {
+    const r = await api('/api/wfpref', { method: 'POST', body: JSON.stringify(j) });
+    toast(r.ok ? '默认工作流已记住 ✓' : (r.error || '保存失败'), r.ok ? 'ok' : 'err');
+  } catch { toast('保存失败', 'err'); }
+}
 function apMsgHtml(txt) {
   const parts = String(txt).split(/```skill\s*\n?([\s\S]*?)```/g);
   let html = '';
   for (let i = 0; i < parts.length; i++) {
-    if (i % 2 === 0) { html += apCanvasHtml(parts[i]); continue; }
+    if (i % 2 === 0) { html += apWfHtml(parts[i]); continue; }
     let s = null; try { s = JSON.parse(parts[i]); } catch { }
     html += (s && s.name)
       ? `<div class="ap-skill"><b>⚡ ${esc(String(s.name).slice(0, 40))}</b>${s.desc ? `<p>${esc(String(s.desc).slice(0, 120))}</p>` : ''}<button class="ap-skill-save" data-s="${encodeURIComponent(JSON.stringify(s))}">💾 保存为技能</button></div>`
@@ -1576,6 +1596,7 @@ function apRender() {
   box.scrollTop = box.scrollHeight;
   $$('.ap-code-use', box).forEach(b => b.onclick = () => { try { apApplyText(decodeURIComponent(b.dataset.t)); } catch { } });
   $$('.ap-canvas-build', box).forEach(b => b.onclick = () => { try { apBuildCanvas(JSON.parse(decodeURIComponent(b.dataset.c))).catch(() => toast('搭建失败', 'err')); } catch { toast('方案解析失败', 'err'); } });
+  if (window._apWfQ && window._apWfQ.length) { const q = window._apWfQ; window._apWfQ = []; q.forEach(j => apSaveWfPref(j)); }
   $$('.ap-skill-save', box).forEach(b => b.onclick = async () => {
     try {
       const s = JSON.parse(decodeURIComponent(b.dataset.s));

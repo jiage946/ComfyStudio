@@ -15,6 +15,8 @@ let STRATA_KEY = process.env.STRATA_KEY || '';
 let VRAM_FREE_URL = '';
 let VRAM_TAKE_URL = '';
 let AGENT_SYS = '';
+let WFPREFS = {}; // 类别 → 默认工作流 featId（t2i/edit/video/upscale）
+const WF_CATS = { t2i: '生成图片', edit: '图片编辑', video: '生成视频', upscale: '高清放大' };
 /* Agent 供应商：多个 OpenAI 兼容 API，其一启用供 🤖 助手使用 */
 let AGENTS = [];
 const normBase = (u) => String(u || '').trim().replace(/\/+$/, '').replace(/\/v1$/, '');
@@ -33,6 +35,7 @@ try {
   if (typeof sc.vramFreeUrl === 'string') VRAM_FREE_URL = sc.vramFreeUrl.trim();
   if (typeof sc.vramTakeUrl === 'string') VRAM_TAKE_URL = sc.vramTakeUrl.trim();
   if (typeof sc.agentSys === 'string') AGENT_SYS = sc.agentSys.trim();
+  if (sc.workflowPrefs && typeof sc.workflowPrefs === 'object') WFPREFS = sc.workflowPrefs;
   if (Array.isArray(sc.providers)) AGENTS = sc.providers.filter(a => a && a.url);
   else if (typeof sc.agentUrl === 'string' && sc.agentUrl.trim()) AGENTS = [{ id: 'sk-legacy', name: 'strata', url: sc.agentUrl.trim(), key: typeof sc.agentKey === 'string' ? sc.agentKey : '', model: typeof sc.agentModel === 'string' ? sc.agentModel.trim() : '', active: true }]; // 旧版单配置自动迁移
 } catch { }
@@ -1453,7 +1456,7 @@ const server = http.createServer(async (req, res) => {
     /* ---------------- 设置：ComfyUI 地址 + 功能体检 ---------------- */
     if (p === '/api/settings' && req.method === 'GET') {
       let vramMode = 'elastic', vramAssist = false; try { const sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); if (sc.vramMode === 'unload') vramMode = 'unload'; vramAssist = sc.vramAssist === true; } catch { }
-      return send(res, 200, { ok: true, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, vramFreeUrl: VRAM_FREE_URL, vramTakeUrl: VRAM_TAKE_URL, agentSys: AGENT_SYS, providers: AGENTS, audit: auditCache && auditCache.comfy === COMFY ? auditCache : null });
+      return send(res, 200, { ok: true, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, vramFreeUrl: VRAM_FREE_URL, vramTakeUrl: VRAM_TAKE_URL, agentSys: AGENT_SYS, workflowPrefs: WFPREFS, providers: AGENTS, audit: auditCache && auditCache.comfy === COMFY ? auditCache : null });
     }
     if (p === '/api/settings/test' && req.method === 'POST') {
       const body = await readBody(req);
@@ -1482,7 +1485,8 @@ const server = http.createServer(async (req, res) => {
       if (typeof body?.vramFreeUrl === 'string') VRAM_FREE_URL = body.vramFreeUrl.trim();
       if (typeof body?.vramTakeUrl === 'string') VRAM_TAKE_URL = body.vramTakeUrl.trim();
       if (typeof body?.agentSys === 'string') AGENT_SYS = body.agentSys.trim().slice(0, 2000);
-      try { let sc = {}; try { sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { } fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...sc, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, vramFreeUrl: VRAM_FREE_URL, vramTakeUrl: VRAM_TAKE_URL, agentSys: AGENT_SYS })); } catch { }
+      if (body?.workflowPrefs && typeof body.workflowPrefs === 'object') Object.assign(WFPREFS, body.workflowPrefs);
+      try { let sc = {}; try { sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { } fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...sc, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, vramFreeUrl: VRAM_FREE_URL, vramTakeUrl: VRAM_TAKE_URL, agentSys: AGENT_SYS, workflowPrefs: WFPREFS })); } catch { }
       auditCache = null;
       try { if (ws) ws.close(); } catch { } // 触发重连到新地址
       const audit = await runAudit();
@@ -1596,6 +1600,16 @@ const server = http.createServer(async (req, res) => {
           sys += '\n\n【当前画布状态】' + nd + (gd ? '。分组：' + gd : '') + '。基于已有内容继续创作时（如"让萌萌穿上…"要复用已有立绘），在 links 的 from 里直接引用上面的已有节点 id；用 groups 把相关节点框进带标题的灰色分组；已存在且仍满足需求的节点不要重复创建。';
         }
       } catch { }
+      try {
+        const wfLines = [];
+        for (const [cat, catName] of Object.entries(WF_CATS)) {
+          const opts = FEATURES.filter(f => f.cat === cat);
+          if (opts.length < 2) continue;
+          const pref = WFPREFS[cat] && opts.find(o => o.id === WFPREFS[cat]);
+          wfLines.push(catName + '（' + cat + '）：' + (pref ? '✅默认用「' + pref.title + '」(' + pref.id + ')' : '未设置默认') + '。可选：' + opts.map(o => o.id + '=' + o.title).join('；'));
+        }
+        if (wfLines.length) sys += '\n\n【工作流选择】\n' + wfLines.join('\n') + '\n规则：1) 用户要生成但对应类别"未设置默认"且用户没有明确指定工作流时，先只提问：列出该类别可选项（编号+名称+一句特点），问用哪个，这一轮不要输出 canvas 方案；2) 用户选定后，先输出 ```wf {"cat":"类别","feat":"所选id"} ``` 代码块记住默认，紧接着同轮输出 canvas 方案；3) 已有 ✅默认 的直接用，不再问；用户说"换一个工作流/换个模型"时重新列选项询问，选定后同样用 wf 块更新；4) 用户请求里点名了具体工作流或模型（如"用 Flux 画"）就直接用它出方案，不改动默认。';
+      } catch { }
       if (AGENT_SYS) sys += `\n\n以下是用户对助手的长期设定，始终优先遵守：\n${AGENT_SYS}`;
       sys += '\n\n当用户希望把某个做法、配方或提示词模板保存为「技能」时，输出一个 ```skill 围栏代码块，内容为 JSON：{"name":"技能名","desc":"一句话说明","content":"具体做法/模板"}，并告诉用户点卡片上的保存按钮即可存入技能库；普通对话不要输出该代码块。';
       /* 上下文超过预算 90% → 自动把旧对话压缩成摘要，仅保留最近 4 条原文（预算=供应商上下文长度，未知按 12000） */
@@ -1682,6 +1696,17 @@ const server = http.createServer(async (req, res) => {
       if (!body?.name || !body?.b64) return send(res, 400, { ok: false, error: '缺 name/b64' });
       const nm = await uploadToComfy(String(body.name).replace(/[^\w.\-一-龥]/g, '_'), body.b64);
       return send(res, 200, { ok: true, name: nm });
+    }
+    if (p === '/api/wfpref' && req.method === 'POST') {
+      const body = await readBody(req);
+      const cat = String(body?.cat || ''), feat = String(body?.feat || '');
+      if (!WF_CATS[cat]) return send(res, 200, { ok: false, error: '未知类别' });
+      if (!feat) { delete WFPREFS[cat]; try { let sc = {}; try { sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { } fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...sc, workflowPrefs: WFPREFS })); } catch { } return send(res, 200, { ok: true, workflowPrefs: WFPREFS }); }
+      const f = FEATURES.find(x => x.id === feat && x.cat === cat);
+      if (!f) return send(res, 200, { ok: false, error: '该类别下无此工作流' });
+      WFPREFS[cat] = feat;
+      try { let sc = {}; try { sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { } fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...sc, workflowPrefs: WFPREFS })); } catch { }
+      return send(res, 200, { ok: true, workflowPrefs: WFPREFS });
     }
     if (p === '/api/canvas' && req.method === 'GET') { const u2 = new URL(req.url, 'http://x'); const pid = String(u2.searchParams.get('id') || ''); const ps = loadProjects(); const hit = ps.projects.find(x => x.id === pid); const cp = hit || curProject(); return send(res, 200, { ok: true, canvas: loadCanvas(hit ? cp.id : undefined), project: { id: cp.id, name: cp.name } }); }
     if (p === '/api/canvas' && req.method === 'POST') {
