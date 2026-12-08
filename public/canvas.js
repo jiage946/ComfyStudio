@@ -186,7 +186,6 @@ function cvComposerHtml(n) {
     : `<div class="cv-slot text" title="可从文本节点的 ● 拖线接入">📝 提示词</div>`;
   const ph = f.lyrics ? '描述音乐风格…' : NO_PROMPT.includes(f.kind) ? '（该功能无需提示词）' : '描述要生成的内容…';
   const promptTa = NO_PROMPT.includes(f.kind) ? '' : `<textarea class="cv-cp-ta" data-k="prompt" rows="3" placeholder="${esc(ph)}" ${pl ? 'disabled title="已由上游文本连线提供"' : ''}>${esc(pl ? '🔗 使用上游文本输出' : (cvParam(n, 'prompt') || ''))}</textarea>`;
-  const canPolish = !NO_PROMPT.includes(f.kind) && !pl;
   return `
   <div class="cv-composer">
     ${slots.length || pl ? `<div class="cv-cp-lab">参考内容</div><div class="cv-cp-slots">${slotHtml}${promptChip}</div>` : ''}
@@ -194,7 +193,6 @@ function cvComposerHtml(n) {
     <div class="cv-cp-bar">
       ${f.models && f.models.length > 1 ? `<select class="cv-cp-model" data-k="model">${f.models.map(m => `<option value="${esc(m.v)}" ${m.v === cvParam(n, 'model') ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select>` : ''}
       ${f.kind === 'compare' ? `<span class="cv-cmp-hint">⇄ 连两张图即可对比 · ⛶ 全屏放大</span>` : `
-      ${canPolish ? `<button class="cv-cp-polish" title="用大模型优化提示词（设置 → Agent 大模型）">✨</button>` : ''}
       <button class="cv-cp-cfg">⚙️ ${esc(cvSummary(n))}</button>
       ${n.status === 'run' ? `<button class="cv-cp-stop" title="停止">⏹</button>` : `<button class="cv-cp-run" title="运行">↑</button>`}`}
     </div>
@@ -514,18 +512,6 @@ function cvRenderDock() {
   el.querySelector('.cv-cp-stop')?.addEventListener('click', () => cvStop(n));
   el.querySelector('.cv-cp-cfg')?.addEventListener('click', () => cvSettings(cvSettingsToggle(n)));
   el.querySelector('.cv-cp-ta')?.addEventListener('change', (e) => { n.params.prompt = e.target.value; cvSave(); });
-  el.querySelector('.cv-cp-polish')?.addEventListener('click', async (e) => {
-    const ta = el.querySelector('.cv-cp-ta'); if (!ta) return;
-    const t = (ta.value || '').trim();
-    if (!t) return toast('先写点内容再优化 ✍️', 'err');
-    const btn = e.currentTarget; btn.disabled = true; btn.textContent = '⏳';
-    try {
-      const r = await api('/api/polish', { method: 'POST', body: JSON.stringify({ text: t }) });
-      if (r.ok && r.text) { ta.value = r.text; n.params.prompt = r.text; cvSave(); toast('✨ 提示词已优化', 'ok'); }
-      else toast('优化失败：' + (r.error || '未知错误'), 'err');
-    } catch (err2) { toast('优化失败：' + err2.message, 'err'); }
-    btn.disabled = false; btn.textContent = '✨';
-  });
   el.querySelector('select[data-k="model"]')?.addEventListener('change', (e) => { n.params.model = e.target.value; cvSave(); cvRenderOne(n); });
   $$('.cv-slot.add', el).forEach(sl => sl.addEventListener('click', () => {
     const type = sl.dataset.type;

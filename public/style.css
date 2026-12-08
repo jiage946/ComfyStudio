@@ -546,10 +546,6 @@ main:has(.cv-wrap) { max-width: none; padding: 0; }
 .cv-pk-search { margin: 4px 14px 10px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card2); color: var(--tx); font-size: 13px; outline: none; }
 .cv-pk-list { overflow-y: auto; padding: 0 8px 10px; flex: 1; min-height: 0; }
 @media (max-width: 720px) { .cv-hint { display: none; } .cv-wrap { min-height: 420px; } .cv-settings { width: 260px; } }
-.polish-btn { margin-top: 6px; }
-.cv-cp-polish { background: transparent; border: 1px solid var(--line); border-radius: 9px; color: var(--tx2); font-size: 14px; padding: 6px 9px; cursor: pointer; }
-.cv-cp-polish:hover { border-color: var(--acc); color: #fff; }
-.cv-cp-polish:disabled { opacity: .5; cursor: wait; }
 /* ---------------- Agent 聊天面板（右侧常驻） ---------------- */
 .agent-side { position: fixed; right: 0; top: 0; bottom: 0; width: 372px; max-width: 94vw; z-index: 72; background: var(--bg2); border-left: 1px solid var(--line); display: flex; flex-direction: column; box-shadow: -14px 0 40px rgba(0, 0, 0, .5); }
 .ap-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
@@ -594,3 +590,18 @@ main:has(.cv-wrap) { max-width: none; padding: 0; }
 .ap-skill-save { margin-top: 7px; background: var(--acc); border: none; border-radius: 7px; color: #fff; font-size: 11px; padding: 4px 11px; cursor: pointer; }
 .ap-skill-save:hover { filter: brightness(1.15); }
 .ap-skill-save:disabled { opacity: .6; cursor: default; }
+/* ---------------- 供应商管理 ---------------- */
+.pv-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.pv-empty { color: var(--tx3); font-size: 12px; padding: 8px 2px; }
+.pv-row { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: 8px 10px; }
+.pv-row.on { border-color: rgba(124, 108, 255, .55); background: rgba(124, 108, 255, .06); }
+.pv-pick { background: none; border: none; color: var(--tx3); font-size: 14px; cursor: pointer; padding: 2px 4px; }
+.pv-row.on .pv-pick { color: var(--acc); }
+.pv-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pv-info b { font-size: 12.5px; }
+.pv-info span { color: var(--tx3); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-models { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+.pv-good { color: var(--acc2); font-size: 11.5px; }
+.pv-bad { color: var(--err, #ff6b6b); font-size: 11.5px; }
+.pv-m-chip { background: var(--card2); border: 1px solid var(--line); border-radius: 7px; color: var(--tx2); font-size: 11px; padding: 3px 9px; cursor: pointer; }
+.pv-m-chip:hover { border-color: var(--acc); color: #fff; }

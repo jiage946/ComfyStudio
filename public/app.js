@@ -229,7 +229,6 @@ function renderStudio() {
         ${showPrompt ? `
         <div class="field"><label>${f.kind === 'svd' ? '提示词（SVD 不读文本，可留空）' : esc(f.promptLabel || '提示词')}</label>
           <textarea id="prompt" placeholder="${esc(f.promptPlaceholder || '用文字描述你想生成的画面，中英文皆可…')}">${esc(F.prompt)}</textarea>
-          <button type="button" class="btn ghost sm polish-btn" id="polishBtn" title="用大模型润色 / 丰富当前提示词（模型在设置 → Agent 大模型配置）">✨ 优化提示词</button>
         </div>` : ''}
 
         ${f.lyrics ? `
@@ -584,18 +583,6 @@ function wireForm(f) {
 
   $('#backHome').onclick = () => location.hash = '/';
   on('prompt', 'input', e => set('prompt', e.target.value));
-  on('polishBtn', 'click', async () => {
-    const ta = $('#prompt'); if (!ta) return;
-    const t = (ta.value || '').trim();
-    if (!t) return toast('先写点内容再优化 ✍️', 'err');
-    const btn = $('#polishBtn'); btn.disabled = true; btn.textContent = '✨ 优化中…';
-    try {
-      const r = await api('/api/polish', { method: 'POST', body: JSON.stringify({ text: t }) });
-      if (r.ok && r.text) { ta.value = r.text; set('prompt', r.text); toast('✨ 提示词已优化', 'ok'); }
-      else toast('优化失败：' + (r.error || '未知错误'), 'err');
-    } catch (e) { toast('优化失败：' + e.message, 'err'); }
-    btn.disabled = false; btn.textContent = '✨ 优化提示词';
-  });
   on('negative', 'input', e => set('negative', e.target.value));
   on('model', 'change', e => set('model', e.target.value));
   on('frames', 'change', e => set('frames', +e.target.value));
@@ -1266,6 +1253,72 @@ function setAuditHtml(audit) {
   }).join('')}</div>`;
   return html;
 }
+/* ---------------- Agent 供应商管理（设置弹窗内） ---------------- */
+let pvCache = [];
+function renderProviders(list) {
+  if (Array.isArray(list)) pvCache = list;
+  const box = $('#pvList'); if (!box) return;
+  if (!pvCache.length) { box.innerHTML = '<div class="pv-empty">还没有供应商——点击下方「＋ 添加供应商」接入 OpenAI 兼容 API</div>'; return; }
+  box.innerHTML = pvCache.map(a => `<div class="pv-row ${a.active ? 'on' : ''}">
+    <button class="pv-pick" data-id="${a.id}" title="${a.active ? '当前启用' : '点击启用'}">${a.active ? '●' : '○'}</button>
+    <div class="pv-info"><b>${esc(a.name)}</b><span>${esc(a.url)}${a.model ? ' · ' + esc(a.model) : (a.models && a.models.length ? ' · ' + a.models.length + ' 个模型' : '')}</span></div>
+    <button class="mini-btn pv-test" data-id="${a.id}">测试</button>
+    <button class="mini-btn pv-edit" data-id="${a.id}">编辑</button>
+    <button class="mini-btn warn pv-del" data-id="${a.id}">删除</button>
+  </div>`).join('');
+  $$('.pv-pick', box).forEach(b => b.onclick = async () => {
+    if (b.closest('.pv-row').classList.contains('on')) return;
+    const r = await api('/api/providers/active', { method: 'POST', body: JSON.stringify({ id: b.dataset.id }) });
+    pvCache = r.providers || []; renderProviders(); toast('已启用', 'ok');
+  });
+  $$('.pv-test', box).forEach(b => b.onclick = async () => {
+    const a = pvCache.find(x => x.id === b.dataset.id); if (!a) return;
+    b.disabled = true; b.textContent = '…';
+    const r = await api('/api/providers/test', { method: 'POST', body: JSON.stringify({ url: a.url, key: a.key }) });
+    b.disabled = false; b.textContent = '测试';
+    if (r.ok) toast(r.models.length ? `✓ 连接成功，${r.models.length} 个模型` : '✓ 连接成功（无模型列表，仍可使用）', 'ok');
+    else toast('✗ ' + r.error, 'err');
+  });
+  $$('.pv-edit', box).forEach(b => b.onclick = () => pvForm(pvCache.find(x => x.id === b.dataset.id)));
+  $$('.pv-del', box).forEach(b => b.onclick = async () => {
+    if (!confirm('删除这个供应商？')) return;
+    const r = await api('/api/providers/delete', { method: 'POST', body: JSON.stringify({ id: b.dataset.id }) });
+    pvCache = r.providers || []; renderProviders();
+  });
+}
+function pvForm(a) {
+  const ov = document.createElement('div'); ov.className = 'sk-modal';
+  ov.innerHTML = `<div class="sk-card"><b>${a ? '编辑供应商' : '添加供应商'}</b>
+    <label>名称</label><input id="pvName" maxlength="30" placeholder="如 strata / DeepSeek" value="${esc(a?.name || '')}">
+    <label>API 地址</label><input id="pvUrl" placeholder="https://api.deepseek.com 或 http://127.0.0.1:11434/v1" spellcheck="false" value="${esc(a?.url || '')}">
+    <label>API Key（仅存本机）</label><input id="pvKey" type="password" placeholder="sk-…（本地服务可不填）" spellcheck="false" value="${esc(a?.key || '')}">
+    <label>模型名 <small style="color:var(--tx3)">可留空自动选择；可先「测试连接」从列表点选</small></label><input id="pvModel" placeholder="auto" spellcheck="false" value="${esc(a?.model || '')}">
+    <div class="pv-models" id="pvModels"></div>
+    <div class="sk-btns"><button class="btn ghost sm" id="pvTestBtn">🔌 测试连接</button><span style="flex:1"></span><button class="btn ghost sm" id="pvCancel">取消</button><button class="btn primary sm" id="pvOk">保存</button></div></div>`;
+  document.body.appendChild(ov);
+  const close = () => ov.remove();
+  ov.onclick = (e) => { if (e.target === ov) close(); };
+  ov.querySelector('#pvCancel').onclick = close;
+  ov.querySelector('#pvTestBtn').onclick = async () => {
+    const btn = ov.querySelector('#pvTestBtn'); btn.disabled = true; btn.textContent = '测试中…';
+    const r = await api('/api/providers/test', { method: 'POST', body: JSON.stringify({ url: ov.querySelector('#pvUrl').value, key: ov.querySelector('#pvKey').value }) });
+    btn.disabled = false; btn.textContent = '🔌 测试连接';
+    const box = ov.querySelector('#pvModels');
+    if (!r.ok) { box.innerHTML = `<span class="pv-bad">✗ ${esc(r.error)}</span>`; ov._models = null; return; }
+    ov._models = r.models;
+    box.innerHTML = r.models.length
+      ? `<span class="pv-good">✓ 可用 ${r.models.length} 个模型，点击选择：</span>` + r.models.map(m => `<button class="pv-m-chip" data-m="${esc(m)}">${esc(m)}</button>`).join('')
+      : '<span class="pv-good">✓ 连接成功（无模型列表，可直接保存）</span>';
+    $$('.pv-m-chip', box).forEach(c => c.onclick = () => { ov.querySelector('#pvModel').value = c.dataset.m; });
+  };
+  ov.querySelector('#pvOk').onclick = async () => {
+    const body = { id: a?.id, name: ov.querySelector('#pvName').value, url: ov.querySelector('#pvUrl').value, key: ov.querySelector('#pvKey').value, model: ov.querySelector('#pvModel').value, models: ov._models || a?.models || [] };
+    const r = await api('/api/providers', { method: 'POST', body: JSON.stringify(body) });
+    if (r.ok) { toast('供应商已保存 ✓', 'ok'); close(); pvCache = r.providers || []; renderProviders(); }
+    else toast(r.error || '保存失败', 'err');
+  };
+}
+
 function openSettings() {
   const m = $('#settingsModal'); m.hidden = false;
   const inp = $('#setUrl'), out = $('#setResult'), save = $('#setSave');
@@ -1273,14 +1326,14 @@ function openSettings() {
   const seg = $('#setMode'), tip = $('#setModeTip');
   const assist = $('#setAssist'), vwrap = $('#setVramWrap');
   const stUrl = $('#setStrata'), stKey = $('#setStrataKey');
-  const agUrl = $('#setAgent'), agKey = $('#setAgentKey'), agModel = $('#setAgentModel');
   const setAssist = (on) => { assist.checked = on; vwrap.style.display = on ? '' : 'none'; };
   setAssist(false);
   assist.onchange = () => { vwrap.style.display = assist.checked ? '' : 'none'; };
   const MODE_TIP = { elastic: '收缩专家缓存、大模型保持在线：空闲约 14GB，生成期间聊天仍可用（稍慢）', unload: '整个卸载大模型：ComfyUI 独占几乎全部 24GB；生成期间聊天离线，生成完点顶栏「收回显存」重新加载（约 1 分钟）' };
   const setMode = (mo) => { seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === mo)); seg.dataset.mode = mo; tip.textContent = MODE_TIP[mo]; };
   setMode('elastic');
-  api('/api/settings').then(s => { inp.value = s.comfyUrl || ''; stUrl.value = s.strataUrl || ''; stKey.value = s.strataKey || ''; agUrl.value = s.agentUrl || ''; agKey.value = s.agentKey || ''; agModel.value = s.agentModel || ''; setAssist(!!s.vramAssist); setMode(s.vramMode || 'elastic'); out.innerHTML = setAuditHtml(s.audit); save.disabled = false; }).catch(() => { });
+  $('#pvAdd').onclick = () => pvForm(null);
+  api('/api/settings').then(s => { inp.value = s.comfyUrl || ''; stUrl.value = s.strataUrl || ''; stKey.value = s.strataKey || ''; setAssist(!!s.vramAssist); setMode(s.vramMode || 'elastic'); out.innerHTML = setAuditHtml(s.audit); save.disabled = false; renderProviders(s.providers || []); }).catch(() => { });
   seg.onclick = (e) => { const b = e.target.closest('button[data-m]'); if (b) setMode(b.dataset.m); };
   $('#setTest').onclick = async () => {
     out.innerHTML = '<span class="set-dim">测试中…</span>';
@@ -1293,7 +1346,7 @@ function openSettings() {
   save.onclick = async () => {
     save.disabled = true; save.textContent = '保存并体检中…';
     try {
-      const r = await api('/api/settings', { method: 'POST', body: JSON.stringify({ comfyUrl: inp.value, vramMode: seg.dataset.mode || 'elastic', vramAssist: assist.checked, strataUrl: stUrl.value.trim(), strataKey: stKey.value.trim(), agentUrl: agUrl.value.trim(), agentKey: agKey.value.trim(), agentModel: agModel.value.trim() }) });
+      const r = await api('/api/settings', { method: 'POST', body: JSON.stringify({ comfyUrl: inp.value, vramMode: seg.dataset.mode || 'elastic', vramAssist: assist.checked, strataUrl: stUrl.value.trim(), strataKey: stKey.value.trim() }) });
       if (r.ok) {
         const badN = r.audit && r.audit.ok ? Object.values(r.audit.features).filter(x => x.ok === false).length : 0;
         toast(`✅ 设置已保存${badN ? '：' + badN + ' 个功能因缺模型/节点已隐藏' : ''}`, 'ok');
@@ -1380,7 +1433,8 @@ function wireAgentPanel() {
   $('#apTa').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); apSend(); } });
   api('/api/settings').then(s => {
     const el = $('#apModel');
-    if (el) { const src = s.agentUrl ? (s.agentModel || s.agentUrl.replace(/^https?:\/\//, '')) : (s.strataUrl ? '本地大模型' : '未配置'); el.textContent = src; el.title = '当前使用：' + src + '（设置里可改）'; }
+    const act = (s.providers || []).find(p => p.active) || (s.providers || [])[0];
+    if (el) { const src = act ? act.name + (act.model ? ' · ' + act.model : '') : '未配置供应商'; el.textContent = src; el.title = '当前使用：' + src + '（设置 → Agent 供应商 可切换）'; }
   }).catch(() => { });
   try { if (localStorage.getItem('studioAgentOpen') === '1') setOpen(true); } catch { }
 }

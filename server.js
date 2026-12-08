@@ -12,16 +12,25 @@ const crypto = require('crypto');
 let COMFY = (process.env.COMFY_URL || 'http://comfyui:8188').replace(/\/+$/, '');
 let STRATA = (process.env.STRATA_URL || '').replace(/\/+$/, '');
 let STRATA_KEY = process.env.STRATA_KEY || '';
-let AGENT = (process.env.AGENT_URL || '').replace(/\/+$/, '');
-let AGENT_KEY = process.env.AGENT_KEY || '';
-let AGENT_MODEL = process.env.AGENT_MODEL || '';
+/* Agent 供应商：多个 OpenAI 兼容 API，其一启用供 🤖 助手使用 */
+let AGENTS = [];
+const normBase = (u) => String(u || '').trim().replace(/\/+$/, '').replace(/\/v1$/, '');
 const PORT = Number(process.env.PORT || 3000);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 const SKILLS_FILE = path.join(DATA_DIR, 'skills.json');
 const loadSkills = () => { try { const a = JSON.parse(fs.readFileSync(SKILLS_FILE, 'utf8')); return Array.isArray(a) ? a : []; } catch { return []; } };
 const saveSkills = (a) => { try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SKILLS_FILE, JSON.stringify(a)); } catch { } };
-try { const sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); if (sc.comfyUrl) COMFY = String(sc.comfyUrl).replace(/\/+$/, ''); if (sc.strataUrl) STRATA = String(sc.strataUrl).replace(/\/+$/, ''); if (typeof sc.strataKey === 'string') STRATA_KEY = sc.strataKey; if (typeof sc.agentUrl === 'string') AGENT = sc.agentUrl.trim().replace(/\/+$/, ''); if (typeof sc.agentKey === 'string') AGENT_KEY = sc.agentKey; if (typeof sc.agentModel === 'string') AGENT_MODEL = sc.agentModel.trim(); } catch { }
+const persistProviders = () => { let sc = {}; try { sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { } sc.providers = AGENTS; try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify(sc)); } catch { } };
+try {
+  const sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
+  if (sc.comfyUrl) COMFY = String(sc.comfyUrl).replace(/\/+$/, '');
+  if (sc.strataUrl) STRATA = String(sc.strataUrl).replace(/\/+$/, '');
+  if (typeof sc.strataKey === 'string') STRATA_KEY = sc.strataKey;
+  if (Array.isArray(sc.providers)) AGENTS = sc.providers.filter(a => a && a.url);
+  else if (typeof sc.agentUrl === 'string' && sc.agentUrl.trim()) AGENTS = [{ id: 'sk-legacy', name: 'strata', url: sc.agentUrl.trim(), key: typeof sc.agentKey === 'string' ? sc.agentKey : '', model: typeof sc.agentModel === 'string' ? sc.agentModel.trim() : '', active: true }]; // 旧版单配置自动迁移
+} catch { }
+const activeAgent = () => AGENTS.find(a => a.active) || AGENTS[0] || null;
 const PUB = path.join(__dirname, 'public');
 const CLIENT_ID = crypto.randomUUID();
 const HISTORY_FILE = path.join(DATA_DIR, 'history.json');
@@ -1415,7 +1424,7 @@ const server = http.createServer(async (req, res) => {
     /* ---------------- 设置：ComfyUI 地址 + 功能体检 ---------------- */
     if (p === '/api/settings' && req.method === 'GET') {
       let vramMode = 'elastic', vramAssist = false; try { const sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); if (sc.vramMode === 'unload') vramMode = 'unload'; vramAssist = sc.vramAssist === true; } catch { }
-      return send(res, 200, { ok: true, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, agentUrl: AGENT, agentKey: AGENT_KEY, agentModel: AGENT_MODEL, audit: auditCache && auditCache.comfy === COMFY ? auditCache : null });
+      return send(res, 200, { ok: true, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, providers: AGENTS, audit: auditCache && auditCache.comfy === COMFY ? auditCache : null });
     }
     if (p === '/api/settings/test' && req.method === 'POST') {
       const body = await readBody(req);
@@ -1438,10 +1447,7 @@ const server = http.createServer(async (req, res) => {
       const vramAssist = body?.vramAssist === true;
       if (typeof body?.strataUrl === 'string') STRATA = body.strataUrl.trim().replace(/\/+$/, '');
       if (typeof body?.strataKey === 'string') STRATA_KEY = body.strataKey.trim();
-      if (typeof body?.agentUrl === 'string') AGENT = body.agentUrl.trim().replace(/\/+$/, '');
-      if (typeof body?.agentKey === 'string') AGENT_KEY = body.agentKey.trim();
-      if (typeof body?.agentModel === 'string') AGENT_MODEL = body.agentModel.trim();
-      try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, agentUrl: AGENT, agentKey: AGENT_KEY, agentModel: AGENT_MODEL })); } catch { }
+      try { let sc = {}; try { sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { } fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...sc, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY })); } catch { }
       auditCache = null;
       try { if (ws) ws.close(); } catch { } // 触发重连到新地址
       const audit = await runAudit();
@@ -1454,6 +1460,42 @@ const server = http.createServer(async (req, res) => {
     }
     /* 大模型（Strata）显存切换：check 检测 / free 让位给 ComfyUI / take 收回。
        reserve_mib 语义 = 为其它程序留出的空闲显存 MiB（0 = 引擎全部收回） */
+    /* ---------------- Agent 供应商管理 ---------------- */
+    if (p === '/api/providers/test' && req.method === 'POST') {
+      const body = await readBody(req);
+      const base = normBase(body?.url);
+      if (!/^https?:\/\/[^/]+/.test(base)) return send(res, 200, { ok: false, error: '地址格式应为 http(s)://…（可带 /v1）' });
+      try {
+        const r = await req2(base + '/v1/models', { method: 'GET', headers: body?.key ? { Authorization: 'Bearer ' + String(body.key).trim() } : {} }, 15000);
+        if (r.status !== 200) return send(res, 200, { ok: false, error: 'HTTP ' + r.status + (r.json && r.json.error && r.json.error.message ? '：' + r.json.error.message : '') });
+        const models = Array.isArray(r.json && r.json.data) ? r.json.data.map(m => m && m.id).filter(Boolean) : [];
+        return send(res, 200, { ok: true, models });
+      } catch (e) { return send(res, 200, { ok: false, error: '无法连接：' + e.message }); }
+    }
+    if (p === '/api/providers' && req.method === 'POST') {
+      const body = await readBody(req);
+      const url = normBase(body?.url);
+      if (!/^https?:\/\/[^/]+/.test(url)) return send(res, 200, { ok: false, error: '地址格式应为 http(s)://…（可带 /v1）' });
+      const pv = { id: String(body?.id || 'pv' + Date.now().toString(36)), name: String(body?.name || '').trim().slice(0, 30) || new URL(url).hostname, url, key: String(body?.key || '').trim(), model: String(body?.model || '').trim(), models: Array.isArray(body?.models) ? body.models.slice(0, 50) : [], active: AGENTS.length === 0 };
+      const i = AGENTS.findIndex(a => a.id === pv.id);
+      if (i >= 0) pv.active = AGENTS[i].active || AGENTS.length === 1, AGENTS[i] = pv; else AGENTS.push(pv);
+      persistProviders();
+      return send(res, 200, { ok: true, providers: AGENTS });
+    }
+    if (p === '/api/providers/active' && req.method === 'POST') {
+      const body = await readBody(req);
+      AGENTS.forEach(a => { a.active = a.id === String(body?.id || ''); });
+      if (!AGENTS.some(a => a.active) && AGENTS.length) AGENTS[0].active = true;
+      persistProviders();
+      return send(res, 200, { ok: true, providers: AGENTS });
+    }
+    if (p === '/api/providers/delete' && req.method === 'POST') {
+      const body = await readBody(req);
+      AGENTS = AGENTS.filter(a => a.id !== String(body?.id || ''));
+      if (AGENTS.length && !AGENTS.some(a => a.active)) AGENTS[0].active = true;
+      persistProviders();
+      return send(res, 200, { ok: true, providers: AGENTS });
+    }
     /* ---------------- 技能：给 Agent 的经验指令（页面管理 + 对话中保存） ---------------- */
     if (p === '/api/skills' && req.method === 'GET') return send(res, 200, { ok: true, skills: loadSkills() });
     if (p === '/api/skills' && req.method === 'POST') {
@@ -1473,16 +1515,16 @@ const server = http.createServer(async (req, res) => {
       saveSkills(arr);
       return send(res, 200, { ok: true });
     }
-    /* ---------------- Agent 聊天：右侧常驻助手（优先 Agent 配置，回退本地大模型） ---------------- */
+    /* ---------------- Agent 聊天：右侧常驻助手（使用启用的供应商） ---------------- */
     if (p === '/api/chat' && req.method === 'POST') {
       const body = await readBody(req);
       const msgs = (Array.isArray(body?.messages) ? body.messages : [])
         .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
         .slice(-12).map(m => ({ role: m.role, content: m.content.slice(0, 4000) }));
       if (!msgs.length || msgs[msgs.length - 1].role !== 'user') return send(res, 200, { ok: false, error: '没有收到消息' });
-      const base = AGENT || STRATA;
-      const key = AGENT ? AGENT_KEY : STRATA_KEY;
-      if (!base) return send(res, 200, { ok: false, error: '请先在设置 → Agent 大模型里配置 API 地址' });
+      const ap = activeAgent();
+      if (!ap) return send(res, 200, { ok: false, error: '请先在设置 → Agent 供应商里添加并启用一个大模型 API' });
+      const base = normBase(ap.url);
       let sys = '你是 Comfy Studio（本地 AI 图像/视频/音乐创作工坊，基于 ComfyUI + RTX 4090）内置的创作助手。帮助用户：写和优化画面提示词、解释 AI 创作概念、给构图与风格思路、说明工坊功能用法。用用户的语言回答，简洁自然、不用过多格式；当用户需要提示词时直接给出可复制的提示词正文。';
       let acc = '';
       for (const s of loadSkills()) { const blk = `【${s.name}】${s.desc || ''}\n${String(s.content || '').slice(0, 800)}`; if (acc.length + blk.length > 5000) break; acc += (acc ? '\n\n' : '') + blk; }
@@ -1491,28 +1533,8 @@ const server = http.createServer(async (req, res) => {
       try {
         const r = await req2(`${base}/v1/chat/completions`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}) },
-          body: JSON.stringify({ model: AGENT_MODEL || 'auto', messages: [{ role: 'system', content: sys }, ...msgs], max_tokens: 1200, temperature: 0.8 }),
-        }, 300000);
-        const out = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content;
-        if (r.status !== 200 || !out) return send(res, 200, { ok: false, error: `大模型调用失败（${r.status}${r.json && r.json.error && r.json.error.message ? '：' + r.json.error.message : ''}）` });
-        return send(res, 200, { ok: true, text: String(out).trim() });
-      } catch (e) { return send(res, 200, { ok: false, error: '大模型无响应：' + e.message }); }
-    }
-    /* ---------------- 提示词优化：优先用设置里的 Agent 大模型，未配置则回退显存联动的大模型 ---------------- */
-    if (p === '/api/polish' && req.method === 'POST') {
-      const body = await readBody(req);
-      const text = String(body?.text || '').trim();
-      if (!text) return send(res, 200, { ok: false, error: '先写点内容再优化' });
-      const base = AGENT || STRATA;
-      const key = AGENT ? AGENT_KEY : STRATA_KEY;
-      if (!base) return send(res, 200, { ok: false, error: '请先在设置 → Agent 大模型里配置 API 地址' });
-      const sys = '你是 AI 绘画/视频生成的提示词优化助手。把用户输入改写为更出色的画面提示词：保留主体与原意，补充镜头、光线、构图、风格、质感与氛围细节；跟随用户使用的语言（中文进中文出，英文进英文出）；直接输出优化后的提示词本身，不要解释、不要引号、不要前缀或编号，总长度不超过 150 字。';
-      try {
-        const r = await req2(`${base}/v1/chat/completions`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}) },
-          body: JSON.stringify({ model: AGENT_MODEL || 'auto', messages: [{ role: 'system', content: sys }, { role: 'user', content: text }], max_tokens: 600, temperature: 0.8 }),
+          headers: { 'Content-Type': 'application/json', ...(ap.key ? { Authorization: 'Bearer ' + ap.key } : {}) },
+          body: JSON.stringify({ model: ap.model || 'auto', messages: [{ role: 'system', content: sys }, ...msgs], max_tokens: 1200, temperature: 0.8 }),
         }, 300000);
         const out = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content;
         if (r.status !== 200 || !out) return send(res, 200, { ok: false, error: `大模型调用失败（${r.status}${r.json && r.json.error && r.json.error.message ? '：' + r.json.error.message : ''}）` });
