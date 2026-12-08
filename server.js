@@ -14,6 +14,7 @@ let STRATA = (process.env.STRATA_URL || '').replace(/\/+$/, '');
 let STRATA_KEY = process.env.STRATA_KEY || '';
 let VRAM_FREE_URL = '';
 let VRAM_TAKE_URL = '';
+let AGENT_SYS = '';
 /* Agent 供应商：多个 OpenAI 兼容 API，其一启用供 🤖 助手使用 */
 let AGENTS = [];
 const normBase = (u) => String(u || '').trim().replace(/\/+$/, '').replace(/\/v1$/, '');
@@ -31,6 +32,7 @@ try {
   if (typeof sc.strataKey === 'string') STRATA_KEY = sc.strataKey;
   if (typeof sc.vramFreeUrl === 'string') VRAM_FREE_URL = sc.vramFreeUrl.trim();
   if (typeof sc.vramTakeUrl === 'string') VRAM_TAKE_URL = sc.vramTakeUrl.trim();
+  if (typeof sc.agentSys === 'string') AGENT_SYS = sc.agentSys.trim();
   if (Array.isArray(sc.providers)) AGENTS = sc.providers.filter(a => a && a.url);
   else if (typeof sc.agentUrl === 'string' && sc.agentUrl.trim()) AGENTS = [{ id: 'sk-legacy', name: 'strata', url: sc.agentUrl.trim(), key: typeof sc.agentKey === 'string' ? sc.agentKey : '', model: typeof sc.agentModel === 'string' ? sc.agentModel.trim() : '', active: true }]; // 旧版单配置自动迁移
 } catch { }
@@ -1428,7 +1430,7 @@ const server = http.createServer(async (req, res) => {
     /* ---------------- 设置：ComfyUI 地址 + 功能体检 ---------------- */
     if (p === '/api/settings' && req.method === 'GET') {
       let vramMode = 'elastic', vramAssist = false; try { const sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); if (sc.vramMode === 'unload') vramMode = 'unload'; vramAssist = sc.vramAssist === true; } catch { }
-      return send(res, 200, { ok: true, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, vramFreeUrl: VRAM_FREE_URL, vramTakeUrl: VRAM_TAKE_URL, providers: AGENTS, audit: auditCache && auditCache.comfy === COMFY ? auditCache : null });
+      return send(res, 200, { ok: true, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, vramFreeUrl: VRAM_FREE_URL, vramTakeUrl: VRAM_TAKE_URL, agentSys: AGENT_SYS, providers: AGENTS, audit: auditCache && auditCache.comfy === COMFY ? auditCache : null });
     }
     if (p === '/api/settings/test' && req.method === 'POST') {
       const body = await readBody(req);
@@ -1443,17 +1445,21 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/settings' && req.method === 'POST') {
       const body = await readBody(req);
       const u = String(body?.comfyUrl || '').trim().replace(/\/+$/, '');
-      if (!/^https?:\/\/[^/]+/.test(u)) return send(res, 400, { ok: false, error: '地址格式应为 http://IP:端口' });
-      try { const t = await req2(u + '/system_stats', { method: 'GET' }, 8000); if (t.status !== 200) return send(res, 200, { ok: false, error: '无法连接（HTTP ' + t.status + '）' }); }
-      catch (e) { return send(res, 200, { ok: false, error: '无法连接：' + e.message }); }
-      COMFY = u;
-      const vramMode = body?.vramMode === 'unload' ? 'unload' : 'elastic';
-      const vramAssist = body?.vramAssist === true;
+      if (body?.comfyUrl === undefined || body?.comfyUrl === null) { /* 局部更新（如仅 agentSys）：保留现有 ComfyUI 地址 */ }
+      else if (!/^https?:\/\/[^/]+/.test(u)) return send(res, 400, { ok: false, error: '地址格式应为 http://IP:端口' });
+      else { try { const t = await req2(u + '/system_stats', { method: 'GET' }, 8000); if (t.status !== 200) return send(res, 200, { ok: false, error: '无法连接（HTTP ' + t.status + '）' }); }
+        catch (e) { return send(res, 200, { ok: false, error: '无法连接：' + e.message }); }
+        COMFY = u; }
+      let vramMode = 'elastic', vramAssist = false;
+      try { const sc0 = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); if (sc0.vramMode === 'unload') vramMode = 'unload'; vramAssist = sc0.vramAssist === true; } catch { }
+      if (body?.vramMode !== undefined) vramMode = body.vramMode === 'unload' ? 'unload' : 'elastic';
+      if (body?.vramAssist !== undefined) vramAssist = body.vramAssist === true;
       if (typeof body?.strataUrl === 'string') STRATA = body.strataUrl.trim().replace(/\/+$/, '');
       if (typeof body?.strataKey === 'string') STRATA_KEY = body.strataKey.trim();
       if (typeof body?.vramFreeUrl === 'string') VRAM_FREE_URL = body.vramFreeUrl.trim();
       if (typeof body?.vramTakeUrl === 'string') VRAM_TAKE_URL = body.vramTakeUrl.trim();
-      try { let sc = {}; try { sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { } fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...sc, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, vramFreeUrl: VRAM_FREE_URL, vramTakeUrl: VRAM_TAKE_URL })); } catch { }
+      if (typeof body?.agentSys === 'string') AGENT_SYS = body.agentSys.trim().slice(0, 2000);
+      try { let sc = {}; try { sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { } fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...sc, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, vramFreeUrl: VRAM_FREE_URL, vramTakeUrl: VRAM_TAKE_URL, agentSys: AGENT_SYS })); } catch { }
       auditCache = null;
       try { if (ws) ws.close(); } catch { } // 触发重连到新地址
       const audit = await runAudit();
@@ -1546,6 +1552,7 @@ const server = http.createServer(async (req, res) => {
         for (const id of needSk) { const s = allSk.find(x => x.id === id); if (!s || acc.includes(`【${s.name}】`)) continue; const blk = `【${s.name}】${s.desc || ''}\n${String(s.content || '').slice(0, 2000)}`; if ((acc2 + blk).length > 6000) break; acc2 += (acc2 ? '\n\n' : '') + blk; }
         if (acc2) sys += `\n\n用户显式加载了以下技能，请严格运用其中的做法回答：\n${acc2}`;
       }
+      if (AGENT_SYS) sys += `\n\n以下是用户对助手的长期设定，始终优先遵守：\n${AGENT_SYS}`;
       sys += '\n\n当用户希望把某个做法、配方或提示词模板保存为「技能」时，输出一个 ```skill 围栏代码块，内容为 JSON：{"name":"技能名","desc":"一句话说明","content":"具体做法/模板"}，并告诉用户点卡片上的保存按钮即可存入技能库；普通对话不要输出该代码块。';
       /* 上下文超过预算 90% → 自动把旧对话压缩成摘要，仅保留最近 4 条原文（预算=供应商上下文长度，未知按 12000） */
       const CTX_BUDGET = Number(ap.ctx) > 0 ? Number(ap.ctx) : 12000;

@@ -1569,6 +1569,28 @@ function wireAgentPanel() {
     apRenderPrev();
   };
   $('#apSkill').onclick = () => apOpenMenu('');
+  $('#apPersona').onclick = async () => {
+    const box = $('#apPersonaBox');
+    box.hidden = !box.hidden;
+    $('#apPersona').classList.toggle('on', !box.hidden);
+    if (!box.hidden && !box._loaded) {
+      try { const s = await api('/api/settings'); $('#apSysTa').value = s.agentSys || ''; box._loaded = true; } catch { }
+    }
+  };
+  $('#apSysSave').onclick = async () => {
+    const v = $('#apSysTa').value.trim();
+    try {
+      await api('/api/settings', { method: 'POST', body: JSON.stringify({ agentSys: v }) });
+      toast(v ? '已保存助手设定 ✓' : '已清除助手设定', 'ok');
+      $('#apPersona').classList.toggle('on', !!v);
+      $('#apPersonaBox').hidden = true;
+    } catch { toast('保存失败', 'err'); }
+  };
+  $('#apSysClear').onclick = async () => {
+    $('#apSysTa').value = '';
+    try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ agentSys: '' }) }); $('#apPersona').classList.remove('on'); toast('已清除助手设定', 'ok'); } catch { }
+  };
+  api('/api/settings').then(s => { if (s.agentSys) $('#apPersona').classList.add('on'); }).catch(() => { });
   const ta = $('#apTa');
   ta.addEventListener('input', () => {
     const m = ta.value.match(/(^|\s)\/([^\s\/]*)$/);
