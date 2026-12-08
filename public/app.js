@@ -1614,6 +1614,8 @@ function apRender() {
   box.innerHTML = (apMsgs.length ? apMsgs.map((m, i) => `<div class="ap-m ${m.role === 'user' ? 'me' : 'ai'}${m.meta ? ' ap-meta' : ''}">${m.meta ? '🗜 ' : ''}${att(m)}${apMsgHtml(m.content)}</div>`).join('') : '<div class="ap-empty">你好，我是内置创作助手 🎨<br>写提示词、出主意、问功能都可以<br>📎 传文件 · 输入 / 加载技能</div>')
     + (apBusy ? '<div class="ap-m ai ap-typing">思考中…</div>' : '');
   box.scrollTop = box.scrollHeight;
+  requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
+  setTimeout(() => { box.scrollTop = box.scrollHeight; }, 350);
   $$('.ap-code-use', box).forEach(b => b.onclick = () => { try { apApplyText(decodeURIComponent(b.dataset.t)); } catch { } });
   $$('.ap-canvas-build', box).forEach(b => b.onclick = () => { try { apBuildCanvas(JSON.parse(decodeURIComponent(b.dataset.c))).catch(() => toast('搭建失败', 'err')); } catch { toast('方案解析失败', 'err'); } });
   $$('.ap-wfask', box).forEach(el => {
