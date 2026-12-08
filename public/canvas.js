@@ -236,7 +236,7 @@ function cvNodeHtml(n) {
   <div class="cv-title"><b>${esc(f.title)}</b>${st}</div>
   <div class="cv-card${sel ? ' sel' : ''}" style="height:${cardH}px;width:${cardW}px${cardW < 270 ? ';margin:0 auto' : ''}">
     ${cvPreviewHtml(n)}
-    ${(f.kind === 'compare' ? cvCmpUrls(n).every(Boolean) : r && (prim === 'image' || prim === 'video') && n.status !== 'run') ? `<button class="cv-zoom" title="放大查看"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8M10.5 7.8v5.4M7.8 10.5h5.4"/></svg></button>` : ''}
+    ${(f.kind === 'compare' ? cvCmpUrls(n).every(Boolean) : r && (prim === 'image' || prim === 'video' || prim === 'text') && n.status !== 'run') ? `<button class="cv-zoom" title="${prim === 'text' ? '查看全文' : '放大查看'}"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8M10.5 7.8v5.4M7.8 10.5h5.4"/></svg></button>` : ''}
     ${n.status === 'run' ? `<div class="cv-runov"><div class="cv-spin"></div><i>${n.prog ? n.prog + '%' : '生成中…'}</i></div>` : ''}
     <i class="cv-dot in" data-dir="in" title="输入"></i>
     ${(() => { const ok = cvOutKind(n); return ok ? `<i class="cv-dot out" data-dir="out" data-kind="${ok}" style="border-color:${CV_COLORS[ok]}" title="${prim ? '拖我 → 引用生成' : '拖我 → 连线（运行后产出' + ({ text: '文本', image: '图片', video: '视频', audio: '音频' }[ok]) + '）'}"></i>` : ''; })()}
