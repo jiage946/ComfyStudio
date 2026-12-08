@@ -15,7 +15,6 @@ let STRATA_KEY = process.env.STRATA_KEY || '';
 let VRAM_FREE_URL = '';
 let VRAM_TAKE_URL = '';
 let AGENT_SYS = '';
-let WFPREFS = {}; // 类别 → 默认工作流 featId（t2i/edit/video/upscale）
 const WF_CATS = { t2i: '生成图片', edit: '图片编辑', video: '生成视频', upscale: '高清放大' };
 /* Agent 供应商：多个 OpenAI 兼容 API，其一启用供 🤖 助手使用 */
 let AGENTS = [];
@@ -35,7 +34,6 @@ try {
   if (typeof sc.vramFreeUrl === 'string') VRAM_FREE_URL = sc.vramFreeUrl.trim();
   if (typeof sc.vramTakeUrl === 'string') VRAM_TAKE_URL = sc.vramTakeUrl.trim();
   if (typeof sc.agentSys === 'string') AGENT_SYS = sc.agentSys.trim();
-  if (sc.workflowPrefs && typeof sc.workflowPrefs === 'object') WFPREFS = sc.workflowPrefs;
   if (Array.isArray(sc.providers)) AGENTS = sc.providers.filter(a => a && a.url);
   else if (typeof sc.agentUrl === 'string' && sc.agentUrl.trim()) AGENTS = [{ id: 'sk-legacy', name: 'strata', url: sc.agentUrl.trim(), key: typeof sc.agentKey === 'string' ? sc.agentKey : '', model: typeof sc.agentModel === 'string' ? sc.agentModel.trim() : '', active: true }]; // 旧版单配置自动迁移
 } catch { }
@@ -1312,6 +1310,7 @@ function loadProjects() {
   }
   if (!Array.isArray(PROJECTS.projects) || !PROJECTS.projects.length) { PROJECTS.projects = [{ id: 'main', name: '默认项目', created: Date.now(), updated: Date.now() }]; PROJECTS.current = 'main'; }
   if (!PROJECTS.projects.some(p => p.id === PROJECTS.current)) PROJECTS.current = PROJECTS.projects[0].id;
+  PROJECTS.projects.forEach(p => { if (!p.wfPrefs || typeof p.wfPrefs !== 'object') p.wfPrefs = {}; });
   return PROJECTS;
 }
 function curProject() { const ps = loadProjects(); return ps.projects.find(p => p.id === ps.current); }
@@ -1456,7 +1455,7 @@ const server = http.createServer(async (req, res) => {
     /* ---------------- 设置：ComfyUI 地址 + 功能体检 ---------------- */
     if (p === '/api/settings' && req.method === 'GET') {
       let vramMode = 'elastic', vramAssist = false; try { const sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); if (sc.vramMode === 'unload') vramMode = 'unload'; vramAssist = sc.vramAssist === true; } catch { }
-      return send(res, 200, { ok: true, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, vramFreeUrl: VRAM_FREE_URL, vramTakeUrl: VRAM_TAKE_URL, agentSys: AGENT_SYS, workflowPrefs: WFPREFS, providers: AGENTS, audit: auditCache && auditCache.comfy === COMFY ? auditCache : null });
+      return send(res, 200, { ok: true, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, vramFreeUrl: VRAM_FREE_URL, vramTakeUrl: VRAM_TAKE_URL, agentSys: AGENT_SYS, workflowPrefs: curProject().wfPrefs, providers: AGENTS, audit: auditCache && auditCache.comfy === COMFY ? auditCache : null });
     }
     if (p === '/api/settings/test' && req.method === 'POST') {
       const body = await readBody(req);
@@ -1485,8 +1484,8 @@ const server = http.createServer(async (req, res) => {
       if (typeof body?.vramFreeUrl === 'string') VRAM_FREE_URL = body.vramFreeUrl.trim();
       if (typeof body?.vramTakeUrl === 'string') VRAM_TAKE_URL = body.vramTakeUrl.trim();
       if (typeof body?.agentSys === 'string') AGENT_SYS = body.agentSys.trim().slice(0, 2000);
-      if (body?.workflowPrefs && typeof body.workflowPrefs === 'object') Object.assign(WFPREFS, body.workflowPrefs);
-      try { let sc = {}; try { sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { } fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...sc, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, vramFreeUrl: VRAM_FREE_URL, vramTakeUrl: VRAM_TAKE_URL, agentSys: AGENT_SYS, workflowPrefs: WFPREFS })); } catch { }
+      if (body?.workflowPrefs && typeof body.workflowPrefs === 'object') { const cp = curProject(); Object.assign(cp.wfPrefs, body.workflowPrefs); persistProjects(); }
+      try { let sc = {}; try { sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { } fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...sc, comfyUrl: COMFY, vramMode, vramAssist, strataUrl: STRATA, strataKey: STRATA_KEY, vramFreeUrl: VRAM_FREE_URL, vramTakeUrl: VRAM_TAKE_URL, agentSys: AGENT_SYS })); } catch { }
       auditCache = null;
       try { if (ws) ws.close(); } catch { } // 触发重连到新地址
       const audit = await runAudit();
@@ -1580,11 +1579,12 @@ const server = http.createServer(async (req, res) => {
         if (acc2) sys += `\n\n用户显式加载了以下技能，请严格运用其中的做法回答：\n${acc2}`;
       }
       const cvNodesDesc = FEATURES.map(f => f.id + '=' + f.title).join('；') + '；_agent_text=Agent文本（用大模型生成提示词）';
+      const chatProj = loadProjects().projects.find(x => x.id === String(body?.canvasId || '')) || curProject();
       sys += '\n\n【画布操作】你的核心定位：用户和你聊天，你把 TA 的需求通过画布实现出来。当用户表达任何创作/生成需求（要图、海报、立绘、视频、音乐、配音、3D、放大修图、去背景、写提示词、写资料文案等），优先直接给出画布方案把需求做出来，而不是只回一段文字提示词；需要产出实际内容时加 "autoRun":true 自动运行出结果。只有闲聊、咨询、答疑才用纯文字回复。输出方案时：'
         + '输出一个 ```canvas 代码块，内容为 JSON：{"nodes":[{"id":"a","feat":"_agent_text"},{"id":"b","feat":"sdxl-real"}],"links":[{"from":"a","to":"b"}]}。id 是块内自定义短引用；feat 必须从下面的可用节点 id 中选；links 表示数据流上游→下游（文本输出自动接对方的提示词端口、图片输出自动接图像端口，也可显式加 "slot":"prompt|image|video|audio"）。节点可加 "params":{"prompt":"…"} 预填提示词或对 Agent 文本节点的指令；Agent 文本节点也可直接用 "content":"…" 放入成品文字（视为已完成，不再运行）。用 "groups":[{"label":"萌萌","members":["a","b"]}] 把成员节点框进带标题的灰色分组框（同名分组自动并入）。为某个主题（如一个IP、一个衣柜）创建一组相关节点时，默认用该主题名建分组把它们框起来。如果只是想放一段文案配一张图，可以不连线，把绘图提示词直接写进绘图节点的 params.prompt。重要：你自己就能写好内容——角色资料、文案等成品请直接写进 Agent 文本节点的 "content"，绘图提示词直接写进绘图节点 "params.prompt"（推荐，搭建后立即出图，通常不需要连线）；Agent 文本节点靠运行现写的方式只在用户希望画布上可反复重生成时使用。'
         + '当用户的意图是"直接帮我把内容生成出来"（例如创建一个IP并生成立绘和资料、生成一组图），在顶层加 "autoRun":true，搭建后前端会自动按数据流顺序运行所有节点（Agent 文本节点先运行，其输出会作为下游绘图节点的提示词——通常一个 Agent 文本节点写角色资料、另一个写绘图提示词，分别接资料展示和出图节点）。前端会渲染成一键「搭建到画布」卡片，并自动按数据流分层、按类别分组排列，你不需要给坐标。输出后在块外用一两句话说明搭了什么、会自动生成什么。可用节点：' + cvNodesDesc;
       try {
-        const cvs = loadCanvas();
+        const cvs = loadCanvas(chatProj.id);
         if (cvs && Array.isArray(cvs.nodes) && cvs.nodes.length) {
           const nd = cvs.nodes.map(n => {
             const f = FEATURES.find(x => x.id === n.feat) || (n.feat === '_agent_text' ? { title: 'Agent文本' } : null);
@@ -1605,7 +1605,7 @@ const server = http.createServer(async (req, res) => {
         for (const [cat, catName] of Object.entries(WF_CATS)) {
           const opts = FEATURES.filter(f => f.cat === cat);
           if (opts.length < 2) continue;
-          const pref = WFPREFS[cat] && opts.find(o => o.id === WFPREFS[cat]);
+          const pref = chatProj.wfPrefs[cat] && opts.find(o => o.id === chatProj.wfPrefs[cat]);
           wfLines.push(catName + '（' + cat + '）：' + (pref ? '✅默认用「' + pref.title + '」(' + pref.id + ')' : '未设置默认') + '。可选：' + opts.map(o => o.id + '=' + o.title).join('；'));
         }
         if (wfLines.length) sys += '\n\n【工作流选择】\n' + wfLines.join('\n') + '\n规则：1) 用户要生成但对应类别"未设置默认"且用户没有明确指定工作流时，先询问：输出一句简短引导 + ```wfask {"cat":"类别"} ``` 代码块（前端会把它渲染成工作流选择按钮），不要再手工列出选项清单，这一轮不要输出 canvas 方案；2) 用户选定后，先输出 ```wf {"cat":"类别","feat":"所选id"} ``` 代码块记住默认，紧接着同轮输出 canvas 方案；3) 已有 ✅默认 的直接用，不再问；用户说"换一个工作流/换个模型"时重新用 wfask 块询问，选定后同样用 wf 块更新；4) 用户请求里点名了具体工作流或模型（如"用 Flux 画"）就直接用它出方案，不改动默认。';
@@ -1701,12 +1701,14 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const cat = String(body?.cat || ''), feat = String(body?.feat || '');
       if (!WF_CATS[cat]) return send(res, 200, { ok: false, error: '未知类别' });
-      if (!feat) { delete WFPREFS[cat]; try { let sc = {}; try { sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { } fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...sc, workflowPrefs: WFPREFS })); } catch { } return send(res, 200, { ok: true, workflowPrefs: WFPREFS }); }
+      const pid = String(body?.id || new URL(req.url, 'http://x').searchParams.get('id') || '');
+      const proj = loadProjects().projects.find(x => x.id === pid) || curProject();
+      if (!feat) { delete proj.wfPrefs[cat]; persistProjects(); return send(res, 200, { ok: true, workflowPrefs: proj.wfPrefs }); }
       const f = FEATURES.find(x => x.id === feat && x.cat === cat);
       if (!f) return send(res, 200, { ok: false, error: '该类别下无此工作流' });
-      WFPREFS[cat] = feat;
-      try { let sc = {}; try { sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { } fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...sc, workflowPrefs: WFPREFS })); } catch { }
-      return send(res, 200, { ok: true, workflowPrefs: WFPREFS });
+      proj.wfPrefs[cat] = feat;
+      persistProjects();
+      return send(res, 200, { ok: true, workflowPrefs: proj.wfPrefs });
     }
     if (p === '/api/canvas' && req.method === 'GET') { const u2 = new URL(req.url, 'http://x'); const pid = String(u2.searchParams.get('id') || ''); const ps = loadProjects(); const hit = ps.projects.find(x => x.id === pid); const cp = hit || curProject(); return send(res, 200, { ok: true, canvas: loadCanvas(hit ? cp.id : undefined), project: { id: cp.id, name: cp.name } }); }
     if (p === '/api/canvas' && req.method === 'POST') {

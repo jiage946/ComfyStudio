@@ -1572,7 +1572,7 @@ function apWfHtml(raw) {
 }
 async function apSaveWfPref(j) {
   try {
-    const r = await api('/api/wfpref', { method: 'POST', body: JSON.stringify(j) });
+    const r = await api('/api/wfpref' + cvProjQ(), { method: 'POST', body: JSON.stringify(j) });
     toast(r.ok ? '默认工作流已记住 ✓' : (r.error || '保存失败'), r.ok ? 'ok' : 'err');
   } catch { toast('保存失败', 'err'); }
 }
@@ -1656,7 +1656,7 @@ async function apSend() {
   ta.value = '';
   apBusy = true; apRender();
   try {
-    const r = await api('/api/chat', { method: 'POST', body: JSON.stringify({ messages: apMsgs.filter(m => !m.error).map(m => ({ role: m.role, content: m.send || m.content, img: m.img || undefined, skillIds: m.skillIds || undefined })).slice(-40) }) });
+    const r = await api('/api/chat', { method: 'POST', body: JSON.stringify({ canvasId: (typeof cvProjQ === 'function' && localStorage.getItem('cvProjId')) || undefined, messages: apMsgs.filter(m => !m.error).map(m => ({ role: m.role, content: m.send || m.content, img: m.img || undefined, skillIds: m.skillIds || undefined })).slice(-40) }) });
     if (r.ok && r.text) {
       if (r.compacted && r.summary) { apMsgs = [{ role: 'assistant', content: r.summary, meta: true }, ...apMsgs.slice(-4)]; toast('🗜 上下文接近上限，已自动压缩早前对话', 'ok'); }
       apMsgs.push({ role: 'assistant', content: r.text });
