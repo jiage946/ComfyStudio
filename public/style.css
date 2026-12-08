@@ -547,7 +547,7 @@ main:has(.cv-wrap) { max-width: none; padding: 0; }
 .cv-pk-list { overflow-y: auto; padding: 0 8px 10px; flex: 1; min-height: 0; }
 @media (max-width: 720px) { .cv-hint { display: none; } .cv-wrap { min-height: 420px; } .cv-settings { width: 260px; } }
 /* ---------------- Agent 聊天面板（右侧常驻） ---------------- */
-.agent-side { position: fixed; right: 0; top: 0; bottom: 0; width: 372px; max-width: 94vw; z-index: 72; background: var(--bg2); border-left: 1px solid var(--line); display: flex; flex-direction: column; box-shadow: -14px 0 40px rgba(0, 0, 0, .5); }
+.agent-side { position: fixed; right: 0; top: 0; bottom: 0; width: var(--ap-w, 372px); max-width: 94vw; z-index: 72; background: var(--bg2); border-left: 1px solid var(--line); display: flex; flex-direction: column; box-shadow: -14px 0 40px rgba(0, 0, 0, .5); }
 .ap-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
 .ap-head b { flex: 0 0 auto; }
 .ap-model { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx3); font-size: 10.5px; }
@@ -606,3 +606,8 @@ main:has(.cv-wrap) { max-width: none; padding: 0; }
 .pv-m-chip { background: var(--card2); border: 1px solid var(--line); border-radius: 7px; color: var(--tx2); font-size: 11px; padding: 3px 9px; cursor: pointer; }
 .pv-m-chip:hover { border-color: var(--acc); color: #fff; }
 .ap-m.ap-meta { align-self: stretch; max-width: 100%; background: rgba(124, 108, 255, .07); border-left: 2px solid var(--acc); color: var(--tx2); font-size: 11.5px; }
+/* 助手面板打开时，画布配置抽屉与底部 dock 自动让位 */
+@media (min-width: 680px) {
+  body.agent-open .cv-settings { right: calc(var(--ap-w, 372px) + 14px); }
+  body.agent-open .cv-dock { width: min(660px, calc(100% - var(--ap-w, 372px) - 32px)); transform: translateX(calc(-50% - var(--ap-w, 372px) / 2)); }
+}

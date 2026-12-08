@@ -1427,6 +1427,7 @@ function wireAgentPanel() {
   if (!panel || !btn) return;
   const setOpen = (on) => {
     panel.hidden = !on;
+    document.body.classList.toggle('agent-open', on);
     try { localStorage.setItem('studioAgentOpen', on ? '1' : '0'); } catch { }
     if (on) { apRender(); setTimeout(() => { const t = $('#apTa'); if (t && !panel.hidden) t.focus(); }, 60); }
   };
