@@ -21,6 +21,7 @@ async function cvFetch() {
   if (CV.fetching) return; CV.fetching = true;
   try {
     const r = await api('/api/canvas');
+    if (r.project) { CV.proj = r.project; const nm = $('#cvProjName'); if (nm) nm.textContent = r.project.name; }
     const c = r.canvas;
     if (c && Array.isArray(c.nodes)) {
       CV.nodes = c.nodes.filter(n => cvFeat(n.feat));
@@ -108,7 +109,7 @@ function renderCanvas() {
   $('#main').innerHTML = `
   <div class="cv-wrap">
     <div class="cv-toolbar">
-      <b class="cv-tb-title">🌌 无限画布</b>
+      <button class="cv-projbtn" id="cvProj" title="画布项目">📁 <span id="cvProjName">画布</span> ▾</button>
       <button class="btn primary sm" id="cvAdd">＋ 添加节点</button>
       <button class="btn ghost sm" id="cvRunAll">▶ 全部运行</button>
       <button class="btn ghost sm" id="cvFit" title="适应内容">⛶</button>
@@ -683,6 +684,59 @@ function cvPicker(wx, wy) {
   setTimeout(() => document.addEventListener('pointerdown', cvPickOutside, true), 0);
 }
 
+/* ---------------- 画布项目 ---------------- */
+let cvProjEl = null;
+function cvCloseProjMenu() { if (cvProjEl) { cvProjEl.remove(); cvProjEl = null; document.removeEventListener('pointerdown', cvProjOut, true); } }
+function cvProjOut(e) { if (cvProjEl && !e.target.closest('.cv-projmenu') && !e.target.closest('#cvProj')) cvCloseProjMenu(); }
+async function cvProjFlush() { clearTimeout(CV.saveTimer); try { await api('/api/canvas', { method: 'POST', body: JSON.stringify({ nodes: CV.nodes, links: CV.links, view: CV.view, seq: CV.seq }) }); } catch { } }
+async function cvProjLoad() {
+  CV.nodes = []; CV.links = []; CV.sel = null; CV.seq = 1;
+  await cvFetch();
+  cvRenderDock(); cvSettings(null);
+}
+function cvProjMenu() {
+  if (cvProjEl) { cvCloseProjMenu(); return; }
+  cvProjEl = document.createElement('div');
+  cvProjEl.className = 'cv-projmenu';
+  cvProjEl.innerHTML = '<div class="cv-pk-empty">加载中…</div>';
+  document.querySelector('.cv-toolbar').appendChild(cvProjEl);
+  api('/api/projects').then(r => {
+    if (!cvProjEl) return;
+    const ps = r.projects || [];
+    cvProjEl.innerHTML = ps.map(x => `<div class="cv-pmi ${x.id === r.current ? 'on' : ''}" data-id="${esc(x.id)}" data-name="${esc(x.name)}">${x.id === r.current ? '✓ ' : '📁 '}${esc(x.name)}</div>`).join('')
+      + '<div class="cv-pmi sep"></div><div class="cv-pmi act" data-a="new">＋ 新建项目</div>'
+      + '<div class="cv-pmi act" data-a="rename">✏️ 重命名当前项目</div>'
+      + (ps.length > 1 ? '<div class="cv-pmi act danger" data-a="del">🗑 删除当前项目</div>' : '');
+    $$('.cv-pmi', cvProjEl).forEach(el => el.onclick = async () => {
+      const a = el.dataset.a;
+      try {
+        if (el.dataset.id && el.dataset.id !== r.current) {
+          await cvProjFlush();
+          await api('/api/projects', { method: 'POST', body: JSON.stringify({ action: 'open', id: el.dataset.id }) });
+          await cvProjLoad(); toast(`已切换到「${el.dataset.name}」`, 'ok');
+        } else if (a === 'new') {
+          const name = window.prompt('新项目命名：', '未命名项目'); if (name === null) return;
+          await cvProjFlush();
+          const rr = await api('/api/projects', { method: 'POST', body: JSON.stringify({ action: 'create', name }) });
+          if (!rr.ok) return toast(rr.error || '创建失败', 'err');
+          await cvProjLoad(); toast('已新建并切换 ✓', 'ok');
+        } else if (a === 'rename') {
+          const name = window.prompt('重命名项目：', CV.proj?.name || ''); if (name === null) return;
+          const rr = await api('/api/projects', { method: 'POST', body: JSON.stringify({ action: 'rename', id: r.current, name }) });
+          if (rr.ok) { const nm = $('#cvProjName'); if (nm) nm.textContent = String(name).trim().slice(0, 30) || nm.textContent; toast('已重命名 ✓', 'ok'); }
+        } else if (a === 'del') {
+          if (!confirm(`删除项目「${CV.proj?.name || ''}」？其画布内容将一并删除`)) return;
+          const rr = await api('/api/projects', { method: 'POST', body: JSON.stringify({ action: 'delete', id: r.current }) });
+          if (!rr.ok) return toast(rr.error || '删除失败', 'err');
+          await cvProjLoad(); toast('项目已删除', 'ok');
+        }
+      } catch { toast('操作失败', 'err'); }
+      cvCloseProjMenu();
+    });
+  }).catch(() => { if (cvProjEl) cvProjEl.innerHTML = '<div class="cv-pk-empty">加载失败</div>'; });
+  setTimeout(() => document.addEventListener('pointerdown', cvProjOut, true), 0);
+}
+
 /* ---------------- 全局事件 ---------------- */
 function cvBind() {
   const vp = $('#cvViewport'); if (!vp) return;
@@ -726,6 +780,7 @@ function cvBind() {
   $('#cvZoomIn').onclick = () => cvZoomBy(1.25);
   $('#cvZoomOut').onclick = () => cvZoomBy(0.8);
   $('#cvFit').onclick = () => cvFitView();
+  $('#cvProj').onclick = cvProjMenu;
   $('#cvClear').onclick = () => {
     if (!CV.nodes.length) return;
     if (confirm('清空画布上所有节点和连线？')) { CV.nodes = []; CV.links = []; CV.sel = null; cvSave(); cvRenderNodes(); cvRenderDock(); cvSettings(null); }

@@ -1292,16 +1292,38 @@ function saveHistory() {
   }, 400);
 }
 function findEntry(id) { return history.find(e => e.id === id); }
-/* -------- 无限画布持久化 -------- */
+/* -------- 无限画布持久化（多项目） -------- */
 const CANVAS_FILE = path.join(DATA_DIR, 'canvas.json');
+const CANVAS_DIR = path.join(DATA_DIR, 'canvas');
+const PROJECTS_FILE = path.join(DATA_DIR, 'projects.json');
+let PROJECTS = null;
+function persistProjects() { try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(PROJECTS_FILE, JSON.stringify(PROJECTS)); } catch (e) { log('projects save fail', e.message); } }
+function loadProjects() {
+  if (!PROJECTS) {
+    try { PROJECTS = JSON.parse(fs.readFileSync(PROJECTS_FILE, 'utf8')); }
+    catch {
+      PROJECTS = { current: 'main', projects: [{ id: 'main', name: '默认项目', created: Date.now(), updated: Date.now() }] };
+      try { if (fs.existsSync(CANVAS_FILE)) { fs.mkdirSync(CANVAS_DIR, { recursive: true }); fs.renameSync(CANVAS_FILE, path.join(CANVAS_DIR, 'main.json')); } } catch { }
+      persistProjects();
+    }
+  }
+  if (!Array.isArray(PROJECTS.projects) || !PROJECTS.projects.length) { PROJECTS.projects = [{ id: 'main', name: '默认项目', created: Date.now(), updated: Date.now() }]; PROJECTS.current = 'main'; }
+  if (!PROJECTS.projects.some(p => p.id === PROJECTS.current)) PROJECTS.current = PROJECTS.projects[0].id;
+  return PROJECTS;
+}
+function curProject() { const ps = loadProjects(); return ps.projects.find(p => p.id === ps.current); }
+function canvasFile(id) { return path.join(CANVAS_DIR, String(id).replace(/[^a-z0-9_-]/gi, '') + '.json'); }
 function loadCanvas() {
-  try { return JSON.parse(fs.readFileSync(CANVAS_FILE, 'utf8')); } catch { return null; }
+  try { return JSON.parse(fs.readFileSync(canvasFile(loadProjects().current), 'utf8')); } catch { return null; }
 }
 function saveCanvas(data) {
   const s = JSON.stringify(data);
   if (s.length > 3 * 1024 * 1024) throw httpErr(413, '画布数据过大');
-  fsp.mkdir(DATA_DIR, { recursive: true })
-    .then(() => fsp.writeFile(CANVAS_FILE, s))
+  const p = curProject(); if (p) p.updated = Date.now();
+  persistProjects();
+  const f = canvasFile(loadProjects().current);
+  fsp.mkdir(CANVAS_DIR, { recursive: true })
+    .then(() => fsp.writeFile(f, s))
     .catch(e => log('canvas save fail', e.message));
 }
 function summarizeParams(f, p) {
@@ -1641,12 +1663,38 @@ const server = http.createServer(async (req, res) => {
       const nm = await uploadToComfy(String(body.name).replace(/[^\w.\-一-龥]/g, '_'), body.b64);
       return send(res, 200, { ok: true, name: nm });
     }
-    if (p === '/api/canvas' && req.method === 'GET') return send(res, 200, { ok: true, canvas: loadCanvas() });
+    if (p === '/api/canvas' && req.method === 'GET') { const cp = curProject(); return send(res, 200, { ok: true, canvas: loadCanvas(), project: { id: cp.id, name: cp.name } }); }
     if (p === '/api/canvas' && req.method === 'POST') {
       const body = await readBody(req);
       if (!body || !Array.isArray(body.nodes) || !Array.isArray(body.links)) return send(res, 400, { ok: false, error: '画布数据格式错误' });
       saveCanvas({ nodes: body.nodes, links: body.links, view: body.view || { x: 0, y: 0, z: 1 }, seq: body.seq || 1 });
       return send(res, 200, { ok: true });
+    }
+    if (p === '/api/projects' && req.method === 'GET') { const ps = loadProjects(); return send(res, 200, { ok: true, current: ps.current, projects: ps.projects.sort((a, b) => b.updated - a.updated) }); }
+    if (p === '/api/projects' && req.method === 'POST') {
+      const body = await readBody(req);
+      const ps = loadProjects();
+      const act = body?.action;
+      if (act === 'create') {
+        const name = String(body?.name || '').trim().slice(0, 30) || '未命名项目';
+        const id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+        ps.projects.push({ id, name, created: Date.now(), updated: Date.now() });
+        ps.current = id; persistProjects();
+      } else if (act === 'open') {
+        if (!ps.projects.some(x => x.id === body?.id)) return send(res, 200, { ok: false, error: '项目不存在' });
+        ps.current = String(body.id); persistProjects();
+      } else if (act === 'rename') {
+        const pr = ps.projects.find(x => x.id === body?.id); if (!pr) return send(res, 200, { ok: false, error: '项目不存在' });
+        pr.name = String(body?.name || '').trim().slice(0, 30) || pr.name; persistProjects();
+      } else if (act === 'delete') {
+        if (ps.projects.length <= 1) return send(res, 200, { ok: false, error: '至少保留一个项目' });
+        const idx = ps.projects.findIndex(x => x.id === body?.id); if (idx < 0) return send(res, 200, { ok: false, error: '项目不存在' });
+        ps.projects.splice(idx, 1);
+        try { fs.unlinkSync(canvasFile(String(body.id))); } catch { }
+        if (ps.current === String(body.id)) ps.current = ps.projects[0].id;
+        persistProjects();
+      } else return send(res, 400, { ok: false, error: '未知操作' });
+      return send(res, 200, { ok: true, current: ps.current, projects: ps.projects });
     }
     if (p === '/api/generate' && req.method === 'POST') {
       const body = await readBody(req);
