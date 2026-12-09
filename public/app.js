@@ -1626,8 +1626,8 @@ async function apBuildCanvas(spec) {
   try { await api('/api/canvas' + cvProjQ(), { method: 'POST', body: JSON.stringify({ nodes: CV.nodes, links: CV.links, groups: CV.groups, view: CV.view, seq: CV.seq }) }); } catch { }
   if (location.hash.startsWith('#/canvas')) { cvRenderNodes(); cvRenderDock(); }
   else location.hash = '#/canvas';
-  toast(`已搭建 ${defs.length} 个节点 · ${linked} 条连线 ✓`, 'ok');
-  setTimeout(() => { if (CV.alive) cvFitView(order); }, 400);
+  toast(defs.length ? `已搭建 ${defs.length} 个节点 · ${linked} 条连线 ✓` : '画布已更新 ✓', 'ok');
+  setTimeout(() => { if (CV.alive) { cvRenderNodes(); cvRenderGroups(); cvFitView(order.length ? order : null); } }, 450);
   if (spec.autoRun) {
     await new Promise(r => setTimeout(r, 1200));
     toast('🏃 开始自动运行…', 'ok');
