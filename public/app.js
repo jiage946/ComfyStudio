@@ -167,7 +167,7 @@ function defaultForm(f) {
     task: d.task || 'zh_vision',
     faceCount: d.faceCount ?? 300000, pbr: d.pbr !== false,
     videoFrames: d.videoFrames ?? 20, motionBucket: d.motionBucket ?? 100, threshold: d.threshold ?? 0.35,
-    seconds: d.seconds ?? 5, turbo: d.turbo !== false, accel: 'turbo', duration: d.duration ?? 60, lyrics: '', sizePct: 100, refSize: 'match',
+    seconds: d.seconds ?? 5, turbo: d.turbo !== false, accel: 'turbo', duration: d.duration ?? 60, lyrics: '', voice: '', sizePct: 100, refSize: 'match',
     shot: f.pControls ? f.pControls.shots[0] : '', gender: '女性', age: d.age ?? 25, expr: '-',
     light: f.pControls ? f.pControls.lights[0] : '', hair: f.pControls ? f.pControls.hairs[0] : '', hairColor: f.pControls ? f.pControls.hairColors[0] : '',
     controlType: f.controls ? f.controls[0].v : 'openpose', strength: d.strength ?? 0.8, ctrlEnd: d.ctrlEnd ?? 0.6,
@@ -232,8 +232,11 @@ function renderStudio() {
         </div>` : ''}
 
         ${f.lyrics ? `
-        <div class="field"><label>歌词 <small style="color:var(--tx3)">[verse] [chorus] [bridge] 标记段落 · 留空 = 纯音乐</small></label>
-          <textarea id="lyrics" rows="6" placeholder="[verse]&#10;……&#10;[chorus]&#10;……">${esc(F.lyrics)}</textarea></div>` : ''}
+        <div class="field"><label>${f.lyricsLabel || '歌词 <small style="color:var(--tx3)">[verse] [chorus] [bridge] 标记段落 · 留空 = 纯音乐</small>'}</label>
+          <textarea id="lyrics" rows="6" placeholder="${esc(f.lyricsPlaceholder || '[verse]&#10;……&#10;[chorus]&#10;……')}">${esc(F.lyrics)}</textarea></div>` : ''}
+        ${f.voices ? `
+        <div class="field"><label>${esc(f.voiceLabel || '音色')} <small style="color:var(--tx3)">来自本机音色库 · 用「音色生成」可造新音色</small></label>
+          <select id="voice"><option>加载中…</option></select></div>` : ''}
 
         ${f.pControls ? `
         <div class="row2">
@@ -592,6 +595,23 @@ function wireForm(f) {
   on('pbr', 'change', e => set('pbr', e.target.checked));
   on('quick', 'change', e => { set('quick', e.target.checked); if (e.target.checked) toast('极速模式：4 步 / CFG 1', 'ok'); });
   on('lyrics', 'input', e => set('lyrics', e.target.value));
+  if (f.voices) {
+    const vs = document.getElementById('voice');
+    if (vs) {
+      const fill = list => {
+        if (!vs.isConnected) return;
+        vs.innerHTML = list.map(v => `<option ${v === F.voice ? 'selected' : ''}>${esc(v.replace(/\.wav$/i, ''))}</option>`).join('');
+        if (!F.voice && list.length) { set('voice', list[0]); vs.value = list[0].replace(/\.wav$/i, ''); }
+      };
+      if (window._voiceList && window._voiceList.length) fill(window._voiceList);
+      else fetch('/api/voices').then(r => r.json()).then(d => {
+        window._voiceList = (d && d.voices) || [];
+        fill(window._voiceList);
+        if (!window._voiceList.length) vs.innerHTML = '<option value="">（音色库为空，先用「音色生成」）</option>';
+      }).catch(() => { if (vs.isConnected) vs.innerHTML = '<option value="">（音色库加载失败）</option>'; });
+      vs.onchange = () => set('voice', vs.value + (/\.wav$/i.test(vs.value) ? '' : '.wav'));
+    }
+  }
   on('duration', 'change', e => set('duration', +e.target.value));
   on('seconds', 'change', e => set('seconds', +e.target.value));
   $$('#accelGrid .ratio-btn').forEach(b => b.onclick = () => {
@@ -808,6 +828,7 @@ function collectParams(f) {
   if (f.quickLora) p.quick = F.quick;
   if (f.kind === 'describe') p.task = F.task;
   if (f.lyrics) p.lyrics = F.lyrics;
+  if (f.voices) p.voice = F.voice;
   if (f.durations) p.duration = F.duration;
   if (f.seconds) p.seconds = F.seconds;
   if (f.turbo) { p.turbo = F.turbo; p.accel = F.accel || 'turbo'; }

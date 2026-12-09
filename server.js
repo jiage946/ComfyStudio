@@ -627,6 +627,29 @@ const FEATURES = [
     promptPlaceholder: '可选：补充画面描述，例如：角色在舞台上跳舞，灯光温暖',
   },
   {
+    id: 'voice-design', cat: 'audio', kind: 'voiceDesign', icon: '🎙️',
+    title: '音色生成', sub: '描述一句话 · 造个音色',
+    desc: '用中文自由描述一个音色（性别/年龄/气质/语速/情绪），Qwen3-TTS 凭空造出这个声音并生成试听。造好的音色可在「语音合成」里使用。',
+    tags: ['文字造音色', '中文描述', '试听即得'],
+    lyrics: true, lyricsLabel: '试听文本 <small style="color:var(--tx3)">用它念出来听效果（≥10 字），留空用默认</small>', lyricsPlaceholder: '例如：嘿，好久不见！你猜我今天在哪儿碰到谁了……',
+    promptLabel: '音色描述',
+    promptPlaceholder: '例如：年轻女声，音色清亮偏软，语速中等，带一点笑意，吐字清晰；或：沉稳中年男中音，低哑有磁性，解说腔',
+  },
+  {
+    id: 'tts', cat: 'audio', kind: 'tts', icon: '🗣️',
+    title: '语音合成', sub: '文本朗读 · 音色库',
+    desc: '把文字读成语音。可选 Qwen3-TTS（中文稳）、IndexTTS-2（情绪表现强）、OmniVoice（最快，支持中文方言）。音色来自本机音色库（含「音色生成」保存的音色）。',
+    tags: ['中文 TTS', '音色克隆', '方言'],
+    models: [
+      { v: 'qwen3-base', label: 'Qwen3-TTS · 音色克隆（推荐）' },
+      { v: 'indextts2', label: 'IndexTTS-2 · 情绪表现' },
+      { v: 'omnivoice', label: 'OmniVoice · 极速/方言' },
+    ],
+    voices: true,
+    promptLabel: '要朗读的文本',
+    promptPlaceholder: '输入要合成语音的文字…',
+  },
+  {
     id: 'music', cat: 'audio', kind: 'music', icon: '🎵',
     title: 'AI 写歌', sub: 'MiniMax Music 3 · 本地生成',
     desc: '风格描述 + 歌词，生成完整歌曲（人声 + 伴奏），支持 [verse] [chorus] [bridge] 段落标记，最长 6 分钟。',
@@ -1109,6 +1132,35 @@ const BUILD = {
       wf['53'].inputs.model = mref;
     }
     return wf;
+  },
+
+  /* Qwen3-TTS 音色设计：文字描述 → 新音色 + 试听音频（实测图） */
+  voiceDesign(f, p) {
+    const preview = ((p.lyrics || '') + '').trim() || '你好，这是一段根据你的描述实时生成的试听语音。';
+    return {
+      '1': { class_type: 'Qwen3TTSEngineNode', inputs: { model_variant: 'Voice Design - 1.7B VoiceDesign', device: 'auto', voice_preset: 'None (Zero-shot / Custom)', language: 'Chinese', instruct: '', top_k: 50, top_p: 1.0, temperature: 0.9, repetition_penalty: 1.05, max_new_tokens: 2048, runtime_mode: '⚠️ Shared Runtime' } },
+      '2': { class_type: 'UnifiedVoiceDesignerNode', inputs: { TTS_engine: ['1', 0], reference_text: preview, seed: seedIn(p).seed, voice_instruction: p.prompt || '' } },
+      '3': { class_type: 'SaveAudio', inputs: { audio: ['2', 1], filename_prefix: `studio/${f.id}` } },
+    };
+  },
+
+  /* 统一 TTS：Qwen3-TTS Base 克隆 / IndexTTS-2 / OmniVoice，音色来自 models/voices 音色库 */
+  tts(f, p) {
+    const text = ((p.prompt || '') + '').trim();
+    if (!text) throw httpErr(400, '请输入要合成的文本');
+    const engine = p.model || 'qwen3-base';
+    const voice = ((p.voice || '') + '').trim() || 'none';
+    const nodes = {};
+    if (engine === 'indextts2') {
+      nodes['1'] = { class_type: 'IndexTTSEngineNode', inputs: { model_path: 'local:IndexTTS-2', device: 'auto', emotion_alpha: 1.0, use_random: false, max_text_tokens_per_segment: 120, interval_silence: 200, temperature: 0.8, top_p: 0.8, top_k: 30, do_sample: true, length_penalty: 0.0, num_beams: 3, repetition_penalty: 10.0, max_mel_tokens: 1500, use_fp16: true, use_deepspeed: false } };
+    } else if (engine === 'omnivoice') {
+      nodes['1'] = { class_type: 'OmniVoiceEngineNode', inputs: { model_variant: 'OmniVoice', device: 'auto', language: 'Chinese', num_step: 32, guidance_scale: 2.0, t_shift: 0.1, speed: 1.0, duration: 0.0 } };
+    } else {
+      nodes['1'] = { class_type: 'Qwen3TTSEngineNode', inputs: { model_variant: 'TTS - Base 1.7B (Voice Clone)', device: 'auto', voice_preset: 'None (Zero-shot / Custom)', language: 'Chinese', instruct: '', top_k: 50, top_p: 1.0, temperature: 0.9, repetition_penalty: 1.05, max_new_tokens: 2048, runtime_mode: '⚠️ Shared Runtime' } };
+    }
+    nodes['2'] = { class_type: 'UnifiedTTSTextNode', inputs: { TTS_engine: ['1', 0], text, narrator_voice: voice, seed: seedIn(p).seed } };
+    nodes['3'] = { class_type: 'SaveAudio', inputs: { audio: ['2', 0], filename_prefix: `studio/${f.id}` } };
+    return nodes;
   },
 
   /* MiniMax Music 3 文生音乐（latent 时长取编码器的 seconds 输出） */
@@ -2118,6 +2170,16 @@ const server = http.createServer(async (req, res) => {
         progress: pr && pr.max ? Math.round(pr.value / pr.max * 100) : 0,
         pos,
       });
+    }
+    if (p === '/api/voices' && req.method === 'GET') {
+      try {
+        const r = await fetch(`${COMFY}/object_info/UnifiedTTSTextNode`, { signal: AbortSignal.timeout(30000) });
+        const j = await r.json();
+        const spec = j && j.UnifiedTTSTextNode && ((j.UnifiedTTSTextNode.input || {}).required || {});
+        let list = spec && spec.narrator_voice ? spec.narrator_voice[0] : null;
+        if (!Array.isArray(list)) list = [];
+        return send(res, 200, { ok: true, voices: list.filter(v => String(v).toLowerCase().endsWith('.wav')) });
+      } catch (e) { return send(res, 200, { ok: false, voices: [], error: String(e && e.message || e) }); }
     }
     if (p === '/api/file' && req.method === 'GET') {
       const name = u.searchParams.get('name');
