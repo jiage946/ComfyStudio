@@ -1615,7 +1615,7 @@ async function apBuildCanvas(spec) {
   const cols = {};
   defs.forEach(d => { const c = dep[d.id] || 0; (cols[c] = cols[c] || []).push(d); });
   Object.values(cols).forEach(col => col.sort((a, b) => String(cvFeat(a.feat).cat || '').localeCompare(String(cvFeat(b.feat).cat || '')) || String(a.feat).localeCompare(String(b.feat))));
-  const baseX = CV.nodes.length ? CV.nodes.reduce((m, n) => Math.max(m, n.x + 420), -1e4) + 120 : 400;
+  const baseX = CV.nodes.length ? CV.nodes.reduce((m, n) => Math.max(m, n.x + 300), -1e4) + 40 : 400;
   const mkNode = (d, x, y) => {
     const id = 'n' + (CV.seq++);
     const node = { id, feat: String(d.feat), x, y, params: cvRatioParams(d.feat, d.params), uploads: {}, out: [], status: 'idle' };
@@ -1627,10 +1627,10 @@ async function apBuildCanvas(spec) {
   const map = {};
   const order = [];
   if (!lks.length) {
-    defs.forEach((d, i) => { map[d.id] = mkNode(d, baseX + i * 350, 200); order.push(map[d.id]); });
+    defs.forEach((d, i) => { map[d.id] = mkNode(d, baseX + i * 300, 200); order.push(map[d.id]); });
   } else {
     Object.keys(cols).map(Number).sort((a, b) => a - b).forEach((c, ci) => {
-      cols[c].forEach((d, i) => { map[d.id] = mkNode(d, baseX + ci * 350, 200 + i * 400); order.push(map[d.id]); });
+      cols[c].forEach((d, i) => { map[d.id] = mkNode(d, baseX + ci * 300, 200 + i * 380); order.push(map[d.id]); });
     });
   }
   let linked = 0;
