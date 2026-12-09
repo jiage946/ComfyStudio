@@ -1516,11 +1516,18 @@ function jsonLenient(s) {
   while (st.length) out += st.pop() === '{' ? '}' : ']';
   try { return JSON.parse(out); } catch { return null; }
 }
+function apCanvasHasWork(spec) { return !!spec && ((Array.isArray(spec.nodes) && spec.nodes.length > 0) || (Array.isArray(spec.remove) && spec.remove.length > 0) || (Array.isArray(spec.keep) && spec.keep.length > 0)); }
 function apCanvasCardHtml(spec) {
   const name = (f) => { const t = (typeof cvFeat === 'function' && cvFeat(String(f))) ? cvFeat(String(f)).title : null; return t || String(f); };
   const key = JSON.stringify(spec);
   const auto = window._apAutoBuilt && window._apAutoBuilt.has(key);
-  return `<div class="ap-canvas"><b>🕸 画布方案${auto ? ' · 已自动搭建' : ''}</b><p>${spec.nodes.length} 个节点 · ${(spec.links || []).length} 条连线：${esc(spec.nodes.map(n => name(n.feat)).join('、'))}</p><button class="ap-canvas-build" data-c="${encodeURIComponent(key)}">${auto ? '↻ 重新搭建' : (spec.autoRun ? '▶ 搭建并自动运行' : '🔧 搭建到画布')}</button></div>`;
+  const ns = Array.isArray(spec.nodes) ? spec.nodes : [];
+  const bits = [];
+  if (ns.length) bits.push(`${ns.length} 个节点 · ${(spec.links || []).length} 条连线：${esc(ns.map(n => name(n.feat)).join('、'))}`);
+  if (Array.isArray(spec.keep) && spec.keep.length) bits.push(`只保留 ${spec.keep.length} 个节点（其余全部删除）`);
+  if (Array.isArray(spec.remove) && spec.remove.length) bits.push(`删除 ${spec.remove.length} 个节点：${esc(spec.remove.join('、'))}`);
+  const onlyOps = !ns.length;
+  return `<div class="ap-canvas"><b>🕸 画布操作${auto ? ' · 已自动执行' : ''}</b><p>${bits.join('；')}</p><button class="ap-canvas-build" data-c="${encodeURIComponent(key)}">${auto ? '↻ 重新执行' : (onlyOps ? '▶ 应用画布操作' : (spec.autoRun ? '▶ 搭建并自动运行' : '🔧 搭建到画布'))}</button></div>`;
 }
 function apCanvasHtml(raw) {
   const re = /```canvas\s*\n?([\s\S]*?)```/g;
@@ -1528,7 +1535,7 @@ function apCanvasHtml(raw) {
   while ((m = re.exec(raw))) {
     out += apPlainHtml(raw.slice(last, m.index));
     const spec = jsonLenient(m[1]);
-    if (spec && Array.isArray(spec.nodes) && spec.nodes.length) out += apCanvasCardHtml(spec);
+    if (apCanvasHasWork(spec)) out += apCanvasCardHtml(spec);
     else out += esc(m[0]);
     last = m.index + m[0].length;
   }
@@ -1536,7 +1543,7 @@ function apCanvasHtml(raw) {
   const open = tail.indexOf('```canvas');
   if (open !== -1 && tail.indexOf('```', open + 9) === -1) {
     const spec = jsonLenient(tail.slice(open + 9));
-    if (spec && Array.isArray(spec.nodes) && spec.nodes.length) return out + apPlainHtml(tail.slice(0, open)) + apCanvasCardHtml(spec);
+    if (apCanvasHasWork(spec)) return out + apPlainHtml(tail.slice(0, open)) + apCanvasCardHtml(spec);
   }
   return out + apPlainHtml(tail);
 }
@@ -1569,7 +1576,7 @@ async function apBuildCanvas(spec) {
   const ups = (Array.isArray(spec.nodes) ? spec.nodes : []).filter(d => d && d.id && !d.feat && cvNode(String(d.id)) && d.params && typeof d.params === 'object');
   ups.forEach(d => { const n = cvNode(String(d.id)); n.params = { ...(n.params || {}), ...cvRatioParams(n.feat, d.params) }; });
   const defs = (Array.isArray(spec.nodes) ? spec.nodes : []).filter(n => n && n.id && typeof cvFeat === 'function' && cvFeat(String(n.feat)));
-  if (!defs.length && !ups.length && !(Array.isArray(spec.remove) && spec.remove.length)) return toast('方案里没有可用的节点', 'err');
+  if (!defs.length && !ups.length && !(Array.isArray(spec.remove) && spec.remove.length) && !(Array.isArray(spec.keep) && spec.keep.length)) return toast('方案里没有可用的节点', 'err');
   const lks = (Array.isArray(spec.links) ? spec.links : []).filter(l => l && l.from && l.to && l.from !== l.to);
   const dep = {}; defs.forEach(d => { dep[d.id] = 0; });
   for (let i = 0; i < defs.length; i++) { let ch = false; lks.forEach(l => { if (dep[l.from] !== undefined && dep[l.to] !== undefined && dep[l.to] < dep[l.from] + 1) { dep[l.to] = dep[l.from] + 1; ch = true; } }); if (!ch) break; }
@@ -1737,8 +1744,9 @@ async function apSend() {
     if (r.ok && r.text) {
       const wfRe = /```wf\s*\n?([\s\S]*?)```/g; let wm; while ((wm = wfRe.exec(r.text))) { try { const j = JSON.parse(wm[1]); if (j && j.cat && j.feat) apSaveWfPref(j); } catch { } }
       const skRe = /```skill\s*\n?([\s\S]*?)```/g; let sm; while ((sm = skRe.exec(r.text))) { try { const j = JSON.parse(sm[1]); if (j && j.name) api('/api/skills', { method: 'POST', body: JSON.stringify({ name: String(j.name).slice(0, 40), desc: String(j.desc || ''), content: String(j.content || '') }) }).catch(() => { }); } catch { } }
-      const cvRe = /```canvas\s*\n?([\s\S]*?)```/g; let cm; while ((cm = cvRe.exec(r.text))) { const spec = jsonLenient(cm[1]); if (spec && Array.isArray(spec.nodes) && spec.nodes.length) { (window._apAutoBuilt = window._apAutoBuilt || new Set()).add(JSON.stringify(spec)); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } }
-      { const open = r.text.indexOf('```canvas'); if (open !== -1 && r.text.indexOf('```', open + 9) === -1) { const spec = jsonLenient(r.text.slice(open + 9)); if (spec && Array.isArray(spec.nodes) && spec.nodes.length) { (window._apAutoBuilt = window._apAutoBuilt || new Set()).add(JSON.stringify(spec)); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } } }
+      const cvHasWork = apCanvasHasWork;
+      const cvRe = /```canvas\s*\n?([\s\S]*?)```/g; let cm; while ((cm = cvRe.exec(r.text))) { const spec = jsonLenient(cm[1]); if (cvHasWork(spec)) { (window._apAutoBuilt = window._apAutoBuilt || new Set()).add(JSON.stringify(spec)); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } }
+      { const open = r.text.indexOf('```canvas'); if (open !== -1 && r.text.indexOf('```', open + 9) === -1) { const spec = jsonLenient(r.text.slice(open + 9)); if (cvHasWork(spec)) { (window._apAutoBuilt = window._apAutoBuilt || new Set()).add(JSON.stringify(spec)); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } } }
       if (r.compacted && r.summary) { apMsgs = [{ role: 'assistant', content: r.summary, meta: true }, ...apMsgs.slice(-4)]; toast('🗜 上下文接近上限，已自动压缩早前对话', 'ok'); }
       apMsgs.push({ role: 'assistant', content: r.text });
     }
