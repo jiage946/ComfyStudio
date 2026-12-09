@@ -254,7 +254,25 @@ function cvRenderGroups() {
     const d = document.createElement('div');
     d.className = 'cv-group';
     d.style.cssText = `left:${x1 - pad}px;top:${y1 - pad - 20}px;width:${x2 - x1 + pad * 2}px;height:${y2 - y1 + pad * 2 + 20}px;`;
-    d.innerHTML = `<span>${esc(String(g.label || '分组')).slice(0, 40)}</span>`;
+    d.innerHTML = `<span title="拖动标题可移动整组">${esc(String(g.label || '分组')).slice(0, 40)}</span>`;
+    const sp = d.querySelector('span');
+    sp.style.pointerEvents = 'auto'; sp.style.cursor = 'grab';
+    sp.addEventListener('pointerdown', (ev) => {
+      ev.stopPropagation(); ev.preventDefault();
+      const z = CV.view.z || 1; let lx = ev.clientX, ly = ev.clientY; let moved = false;
+      const mm = (g.members || []).map(id => cvNode(id)).filter(Boolean);
+      const mv = (e2) => {
+        if (!moved && Math.abs(e2.clientX - ev.clientX) + Math.abs(e2.clientY - ev.clientY) < 5) return;
+        moved = true;
+        const dx = (e2.clientX - lx) / z, dy = (e2.clientY - ly) / z;
+        lx = e2.clientX; ly = e2.clientY;
+        mm.forEach(n2 => { n2.x += dx; n2.y += dy; const nel = w.querySelector(`.cv-node[data-id="${n2.id}"]`); if (nel) { nel.style.left = n2.x + 'px'; nel.style.top = n2.y + 'px'; } });
+        cvRenderEdges(); cvRenderGroups();
+      };
+      const up = () => { document.removeEventListener('pointermove', mv); if (moved) cvSave(); };
+      document.addEventListener('pointermove', mv);
+      document.addEventListener('pointerup', up, { once: true });
+    });
     w.insertBefore(d, w.firstChild);
   }
 }
