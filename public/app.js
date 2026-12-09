@@ -1436,12 +1436,9 @@ async function apReadFile(f) {
     const t = await f.text();
     return { kind: 'text', name: f.name, lines: t.split('\n').length, text: t.length > 20000 ? t.slice(0, 20000) + '\n…（内容过长已截断）' : t };
   }
-  if (/\.zip$/i.test(f.name) && f.size < 10 * 1024 * 1024) {
-    const files = await apUnzip(new Uint8Array(await f.arrayBuffer()));
-    if (!files) return { kind: 'file', name: f.name, note: '（压缩包解析失败）' };
-    let out = `压缩包内含 ${files.length} 个文件：\n` + files.map(x => '  ' + x.name).join('\n').slice(0, 1500);
-    for (const x of files.filter(x => AP_TEXT_RE.test(x.name)).slice(0, 6)) out += `\n--- ${x.name} ---\n${x.text.slice(0, 6000)}`;
-    return { kind: 'zip', name: f.name, nFiles: files.length, text: out.slice(0, 24000) };
+  if (/\.zip$/i.test(f.name) && f.size < 6 * 1024 * 1024) {
+    const b64 = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
+    return { kind: 'zip', name: f.name, b64, note: '（技能包：服务端将自动识别并安装为技能）' };
   }
   return { kind: 'file', name: f.name, note: `（${Math.max(1, Math.round(f.size / 1024))}KB ${f.type || '文件'}，模型无法直接读取内容；可作为素材按文件名讨论，如需处理请告诉我要做什么）` };
 }
@@ -1709,12 +1706,13 @@ async function apSend() {
   for (const f of apFiles) sendText += `\n\n【文件 ${f.name}】\n` + (f.text || f.note || '（图片已附上）');
   const img = apFiles.map(f => f.dataUrl).filter(Boolean)[0] || null;
   const skillIds = apSkills.map(s => s.id);
+  const zipAt = apFiles.filter(f => f.kind === 'zip' && f.b64).map(f => ({ name: f.name, b64: f.b64 }));
   apMsgs.push({ role: 'user', content: t || '（见附件）', files: apFiles.map(f => f.name), skills: apSkills.map(s => s.name), send: sendText, img, skillIds });
   apFiles = []; apSkills = []; apRenderPrev();
   ta.value = '';
   apBusy = true; apRender();
   try {
-    const r = await api('/api/chat', { method: 'POST', body: JSON.stringify({ canvasId: (typeof cvProjQ === 'function' && localStorage.getItem('cvProjId')) || undefined, messages: apMsgs.filter(m => !m.error).map(m => ({ role: m.role, content: m.send || m.content, img: m.img || undefined, skillIds: m.skillIds || undefined })).slice(-40) }) });
+    const r = await api('/api/chat', { method: 'POST', body: JSON.stringify({ canvasId: (typeof cvProjQ === 'function' && localStorage.getItem('cvProjId')) || undefined, zips: zipAt.length ? zipAt : undefined, messages: apMsgs.filter(m => !m.error).map(m => ({ role: m.role, content: m.send || m.content, img: m.img || undefined, skillIds: m.skillIds || undefined })).slice(-40) }) });
     if (r.ok && r.text) {
       const wfRe = /```wf\s*\n?([\s\S]*?)```/g; let wm; while ((wm = wfRe.exec(r.text))) { try { const j = JSON.parse(wm[1]); if (j && j.cat && j.feat) apSaveWfPref(j); } catch { } }
       const cvRe = /```canvas\s*\n?([\s\S]*?)```/g; let cm; while ((cm = cvRe.exec(r.text))) { const spec = jsonLenient(cm[1]); if (spec && Array.isArray(spec.nodes) && spec.nodes.length) { (window._apAutoBuilt = window._apAutoBuilt || new Set()).add(JSON.stringify(spec)); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } }

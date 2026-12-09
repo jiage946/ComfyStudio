@@ -8,6 +8,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 
 let COMFY = (process.env.COMFY_URL || 'http://comfyui:8188').replace(/\/+$/, '');
 let STRATA = (process.env.STRATA_URL || '').replace(/\/+$/, '');
@@ -25,6 +26,52 @@ const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 const SKILLS_FILE = path.join(DATA_DIR, 'skills.json');
 const loadSkills = () => { try { const a = JSON.parse(fs.readFileSync(SKILLS_FILE, 'utf8')); return Array.isArray(a) ? a : []; } catch { return []; } };
 const saveSkills = (a) => { try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SKILLS_FILE, JSON.stringify(a)); } catch { } };
+function zipEntries(buf) {
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= 0 && i > buf.length - 66000; i--) if (buf[i] === 0x50 && buf[i + 1] === 0x4b && buf[i + 2] === 5 && buf[i + 3] === 6) { eocd = i; break; }
+  if (eocd < 0) return null;
+  const count = buf.readUInt16LE(eocd + 10); let off = buf.readUInt32LE(eocd + 16);
+  const out = [];
+  for (let n = 0; n < count; n++) {
+    if (off + 46 > buf.length || buf.readUInt32LE(off) !== 0x02014b50) break;
+    try {
+      const method = buf.readUInt16LE(off + 10);
+      const csize = buf.readUInt32LE(off + 20);
+      const nlen = buf.readUInt16LE(off + 28), elen = buf.readUInt16LE(off + 30), clen = buf.readUInt16LE(off + 32);
+      const lho = buf.readUInt32LE(off + 42);
+      const name = buf.toString('utf8', off + 46, off + 46 + nlen);
+      off += 46 + nlen + elen + clen;
+      if (!name || name.endsWith('/')) continue;
+      const lnlen = buf.readUInt16LE(lho + 26), lelen = buf.readUInt16LE(lho + 28);
+      const raw = buf.subarray(lho + 30 + lnlen + lelen, lho + 30 + lnlen + lelen + csize);
+      const data = method === 0 ? raw : zlib.inflateRawSync(raw);
+      if (data.length < 400000) out.push({ name, text: data.toString('utf8') });
+    } catch { }
+  }
+  return out;
+}
+function zipToSkill(zipName, entries) {
+  if (!entries || !entries.length) return null;
+  const pick = entries.find(e => /skill\.json$/i.test(e.name)) || entries.find(e => /(^|\/)skill\.md$/i.test(e.name)) || entries.find(e => /\.md$/i.test(e.name)) || entries.find(e => /\.json$/i.test(e.name)) || entries.find(e => /\.txt$/i.test(e.name));
+  if (!pick) return null;
+  const base = String(zipName).replace(/\.zip$/i, '').replace(/[_-]+/g, ' ').trim() || 'zip技能';
+  let name = base, desc = '', content = '';
+  if (/\.json$/i.test(pick.name)) {
+    let j = null; try { j = JSON.parse(pick.text); } catch { }
+    if (j && typeof j === 'object') { name = String(j.name || j.title || base).slice(0, 40); desc = String(j.desc || j.description || '').slice(0, 200); content = String(j.content || j.text || j.prompt || pick.text).slice(0, 4000); }
+  }
+  if (!content) {
+    content = pick.text.slice(0, 4000);
+    const fm = pick.text.match(/^---\n([\s\S]{0,800}?)\n---/);
+    if (fm) {
+      const nm = fm[1].match(/^name:\s*(.+)$/m), dm = fm[1].match(/^description:\s*(.+)$/m);
+      if (nm) name = nm[1].trim().replace(/^["']|["']$/g, '').slice(0, 40);
+      if (dm) desc = dm[1].trim().replace(/^["']|["']$/g, '').slice(0, 200);
+    }
+    if (!desc) { const line = pick.text.replace(/^---[\s\S]*?---/, '').split('\n').map(s => s.trim()).find(s => s && !s.startsWith('#')); desc = String(line || '').slice(0, 200); }
+  }
+  return { id: 'sk' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, desc, content, updated: Date.now() };
+}
 const persistProviders = () => { let sc = {}; try { sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { } sc.providers = AGENTS; try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify(sc)); } catch { } };
 try {
   const sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
@@ -1561,6 +1608,25 @@ const server = http.createServer(async (req, res) => {
     /* ---------------- Agent 聊天：右侧常驻助手（使用启用的供应商） ---------------- */
     if (p === '/api/chat' && req.method === 'POST') {
       const body = await readBody(req);
+      let zipNote = '';
+      try {
+        const zs = Array.isArray(body?.zips) ? body.zips.slice(0, 40) : [];
+        if (zs.length) {
+          const arr = loadSkills(); const installed = [];
+          for (const z of zs) {
+            const b64 = String(z.b64 || '').split(',').pop();
+            if (!b64) continue;
+            let buf; try { buf = Buffer.from(b64, 'base64'); } catch { continue; }
+            if (!buf.length || buf.length > 6 * 1024 * 1024) continue;
+            const sk = zipToSkill(String(z.name || 'zip'), zipEntries(buf));
+            if (!sk) continue;
+            const si = arr.findIndex(s => s.name === sk.name);
+            if (si >= 0) { sk.id = arr[si].id; arr[si] = sk; } else arr.push(sk);
+            installed.push(sk.name);
+          }
+          if (installed.length) { saveSkills(arr); zipNote = '\n\n【已自动安装技能】本条消息附带的技能包 zip 已解析并自动安装完成：' + installed.join('、') + '。请告知用户已安装 ' + installed.length + ' 个技能并每个用一句话简介，不要再输出 skill 代码块，这些技能现在起可以直接使用。'; }
+        }
+      } catch { }
       const msgs = (Array.isArray(body?.messages) ? body.messages : [])
         .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
         .slice(-40).map(m => ({ role: m.role, content: m.content.slice(0, 4000), img: typeof m.img === 'string' && m.img.startsWith('data:image/') && m.img.length < 4.5 * 1024 * 1024 ? m.img : null, skillIds: Array.isArray(m.skillIds) ? m.skillIds.slice(0, 3).map(String) : [] }));
@@ -1629,6 +1695,7 @@ const server = http.createServer(async (req, res) => {
         if (wfLines.length) sys += '\n\n【工作流选择】\n' + wfLines.join('\n') + '\n规则：1) 用户要生成但对应类别"未设置默认"且用户没有明确指定工作流时，先询问。**询问时必须输出 ```wfask {"cat":"类别"} ``` 代码块——前端把它渲染成选择按钮，这是用户唯一的点选方式，没有这个块用户就没办法选**；引导语一两句即可，不要再手工罗列选项清单，这一轮不要输出 canvas 方案；2) 用户选定后，先输出 ```wf {"cat":"类别","feat":"所选id"} ``` 代码块记住默认，紧接着同轮输出 canvas 方案；3) 已有 ✅默认 的直接用，不再问；用户说"换一个工作流/换个模型"时重新用 wfask 块询问，选定后同样用 wf 块更新；4) 用户请求里点名了具体工作流或模型（如"用 Flux 画"）就直接用它出方案，不改动默认；5) 以「我选择工作流：」开头的用户消息是用户对刚询问的点选确认，**必须**输出 wf 块把这个选择记为默认（这不属于规则4），然后同轮出 canvas 方案；6) 工作流一经选定绝不主动更换：改风格、改内容、改效果（如"改成真人写实""更卡通一点""换成夜景"）都继续用已记录 ✅默认的该类别工作流重新生成，只通过改写提示词表达新风格；不要因此改用图片编辑类或其他工作流，也不要"为了效果更好"换。只有用户明确说要编辑某张已有图（如"让萌萌穿上汉服""去背景""在这张图上改"）才用图片编辑类别；只有用户明确说"换工作流/换一个工作流/换模型"时才按规则3重新询问。';
       } catch { }
       if (AGENT_SYS) sys += `\n\n以下是用户对助手的长期设定，始终优先遵守：\n${AGENT_SYS}`;
+      if (zipNote) sys += zipNote;
       sys += '\n\n当用户希望把某个做法、配方或提示词模板保存为「技能」时，输出一个 ```skill 围栏代码块，内容为 JSON：{"name":"技能名","desc":"一句话说明","content":"具体做法/模板"}，并告诉用户点卡片上的保存按钮即可存入技能库；普通对话不要输出该代码块。';
       /* 上下文超过预算 90% → 自动把旧对话压缩成摘要，仅保留最近 4 条原文（预算=供应商上下文长度，未知按 12000） */
       const CTX_BUDGET = Number(ap.ctx) > 0 ? Number(ap.ctx) : 12000;
