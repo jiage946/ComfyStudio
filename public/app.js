@@ -1532,8 +1532,27 @@ function apCanvasHtml(raw) {
 }
 async function apBuildCanvas(spec) {
   if (!CV.loaded) { CV.loaded = true; try { await cvFetch(); } catch { } }
+  if (Array.isArray(spec.remove) && spec.remove.length) {
+    const rm = new Set(spec.remove.map(String));
+    CV.nodes = CV.nodes.filter(n => !rm.has(n.id));
+    CV.links = CV.links.filter(l => !rm.has(l.from) && !rm.has(l.to));
+    CV.groups.forEach(g => { g.members = (g.members || []).filter(m => !rm.has(m)); });
+    CV.groups = CV.groups.filter(g => g.members.length);
+  }
+  const cvRatioParams = (feat, params) => {
+    const p = { ...(params && typeof params === 'object' ? params : {}) };
+    const r = p.ratio || p.ar; delete p.ratio;
+    const f = typeof cvFeat === 'function' ? cvFeat(String(feat)) : null;
+    if (r && f && Array.isArray(f.ratios)) {
+      const hit = f.ratios.find(x => x[0] === r);
+      if (hit) { p.ar = r; p.w = hit[1]; p.h = hit[2]; }
+    }
+    return p;
+  };
+  const ups = (Array.isArray(spec.nodes) ? spec.nodes : []).filter(d => d && d.id && !d.feat && cvNode(String(d.id)) && d.params && typeof d.params === 'object');
+  ups.forEach(d => { const n = cvNode(String(d.id)); n.params = { ...(n.params || {}), ...cvRatioParams(n.feat, d.params) }; });
   const defs = (Array.isArray(spec.nodes) ? spec.nodes : []).filter(n => n && n.id && typeof cvFeat === 'function' && cvFeat(String(n.feat)));
-  if (!defs.length) return toast('方案里没有可用的节点', 'err');
+  if (!defs.length && !ups.length && !(Array.isArray(spec.remove) && spec.remove.length)) return toast('方案里没有可用的节点', 'err');
   const lks = (Array.isArray(spec.links) ? spec.links : []).filter(l => l && l.from && l.to && l.from !== l.to);
   const dep = {}; defs.forEach(d => { dep[d.id] = 0; });
   for (let i = 0; i < defs.length; i++) { let ch = false; lks.forEach(l => { if (dep[l.from] !== undefined && dep[l.to] !== undefined && dep[l.to] < dep[l.from] + 1) { dep[l.to] = dep[l.from] + 1; ch = true; } }); if (!ch) break; }
@@ -1543,7 +1562,7 @@ async function apBuildCanvas(spec) {
   const baseX = CV.nodes.length ? CV.nodes.reduce((m, n) => Math.max(m, n.x + 420), -1e4) + 120 : 400;
   const mkNode = (d, x, y) => {
     const id = 'n' + (CV.seq++);
-    const node = { id, feat: String(d.feat), x, y, params: (d.params && typeof d.params === 'object') ? { ...d.params } : {}, uploads: {}, out: [], status: 'idle' };
+    const node = { id, feat: String(d.feat), x, y, params: cvRatioParams(d.feat, d.params), uploads: {}, out: [], status: 'idle' };
     if (d.content && cvFeat(node.feat).kind === 'agent_text') { node.out = [{ kind: 'text', content: String(d.content) }]; node.status = 'done'; }
     CV.nodes.push(node);
     return id;
