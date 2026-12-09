@@ -22,7 +22,7 @@ async function cvFetch() {
   if (CV.fetching) return; CV.fetching = true;
   try {
     const r = await api('/api/canvas' + cvProjQ());
-    if (r.project) { CV.proj = r.project; localStorage.setItem('cvProjId', r.project.id); const nm = $('#cvProjName'); if (nm) nm.textContent = r.project.name; }
+    if (r.project) { CV.proj = r.project; try { if (window.apSwitchProj) apSwitchProj(r.project.id); } catch { } localStorage.setItem('cvProjId', r.project.id); const nm = $('#cvProjName'); if (nm) nm.textContent = r.project.name; }
     const c = r.canvas;
     if (c && Array.isArray(c.nodes)) {
       CV.nodes = c.nodes.filter(n => cvFeat(n.feat));

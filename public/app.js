@@ -1466,10 +1466,23 @@ function apPickSkill(i) {
 
 /* ---------------- Agent 聊天面板（右侧常驻，模型走设置 → Agent 大模型） ---------------- */
 const AP_STORE = 'studioAgentChat';
+const apProjId = () => { try { return localStorage.getItem('cvProjId') || ''; } catch { return ''; } };
+const apKey = () => 'apHist:' + (apProjId() || 'default');
 let apMsgs = [];
-try { apMsgs = JSON.parse(localStorage.getItem(AP_STORE) || '[]').filter(m => m && typeof m.content === 'string' && (m.role === 'user' || m.role === 'assistant')).slice(-60); } catch { }
+function apLoad() { try { apMsgs = JSON.parse(localStorage.getItem(apKey()) || '[]').filter(m => m && typeof m.content === 'string' && (m.role === 'user' || m.role === 'assistant')).slice(-60); } catch { apMsgs = []; } }
 let apBusy = false;
-const apSave = () => { try { localStorage.setItem(AP_STORE, JSON.stringify(apMsgs.slice(-60))); } catch { } };
+const apSave = () => { try { localStorage.setItem(apKey(), JSON.stringify(apMsgs.slice(-60))); } catch { } };
+function apProjLabel() {
+  const el = $('#apProj'); if (!el) return;
+  api('/api/projects').then(d => { const p = (d.projects || []).find(x => x.id === apProjId()); el.textContent = p ? p.name : '默认项目'; el.title = '每个项目独立对话'; }).catch(() => { });
+}
+function apSwitchProj(id) {
+  if (!id) return;
+  if (id !== apProjId()) { apSave(); try { localStorage.setItem('cvProjId', id); } catch { } apLoad(); }
+  apRender(); apProjLabel();
+}
+apLoad();
+try { if (localStorage.getItem(AP_STORE) && ![...Array(localStorage.length).keys()].some(i => (localStorage.key(i) || '').startsWith('apHist:'))) { localStorage.setItem('apHist:default', localStorage.getItem(AP_STORE)); localStorage.removeItem(AP_STORE); } } catch { }
 function apPlainHtml(raw) {
   const re = /```(text|prompt|提示词|正向|负向|negative|positive)?[^\n]*\n([\s\S]*?)```/g;
   let out = '', last = 0, m;
@@ -1735,7 +1748,9 @@ function wireAgentPanel() {
     if (on) { apRender(); setTimeout(() => { const t = $('#apTa'); if (t && !panel.hidden) t.focus(); }, 60); }
   };
   btn.onclick = () => setOpen(panel.hidden);
-  $('#apX').onclick = () => setOpen(false);
+  const desktop = () => matchMedia('(min-width: 901px)').matches;
+  if (desktop()) { panel.hidden = false; setTimeout(() => { apRender(); apProjLabel(); }, 100); }
+  $('#apX').onclick = () => { if (desktop()) return; setOpen(false); };
   $('#apClear').onclick = () => { apMsgs = []; apSave(); apRender(); };
   $('#apSend').onclick = apSend;
   $('#apFile').onclick = () => $('#apFileIn').click();
@@ -1803,6 +1818,8 @@ function wireAgentPanel() {
   $('#freeBtn').addEventListener('click', freeVram);
   $('#gearBtn').addEventListener('click', openSettings);
   wireAgentPanel();
+  try { if (!localStorage.getItem('cvProjId')) { const d = await api('/api/projects'); if (d.current) { localStorage.setItem('cvProjId', d.current); apLoad(); } } } catch { }
+  apProjLabel();
   $('#vramChip').addEventListener('click', vramTake);
   try { const s = await api('/api/settings'); state.vramAssist = s.vramAssist === true; } catch { }
   const fb0 = $('#freeBtn'); if (fb0) fb0.hidden = !state.vramAssist;
