@@ -1649,7 +1649,7 @@ function apMsgHtml(txt) {
     if (i % 2 === 0) { html += apWfAskHtml(parts[i]); continue; }
     let s = null; try { s = JSON.parse(parts[i]); } catch { }
     html += (s && s.name)
-      ? `<div class="ap-skill"><b>⚡ ${esc(String(s.name).slice(0, 40))}</b>${s.desc ? `<p>${esc(String(s.desc).slice(0, 120))}</p>` : ''}<button class="ap-skill-save" data-s="${encodeURIComponent(JSON.stringify(s))}">💾 保存为技能</button></div>`
+      ? `<div class="ap-skill"><b>⚡ ${esc(String(s.name).slice(0, 40))}</b>${s.desc ? `<p>${esc(String(s.desc).slice(0, 120))}</p>` : ''}<div class="ap-sk-saved">✅ 已自动保存到技能库</div></div>`
       : esc('```skill' + parts[i] + '```');
   }
   return html;
@@ -1715,6 +1715,7 @@ async function apSend() {
     const r = await api('/api/chat', { method: 'POST', body: JSON.stringify({ canvasId: (typeof cvProjQ === 'function' && localStorage.getItem('cvProjId')) || undefined, zips: zipAt.length ? zipAt : undefined, messages: apMsgs.filter(m => !m.error).map(m => ({ role: m.role, content: m.send || m.content, img: m.img || undefined, skillIds: m.skillIds || undefined })).slice(-40) }) });
     if (r.ok && r.text) {
       const wfRe = /```wf\s*\n?([\s\S]*?)```/g; let wm; while ((wm = wfRe.exec(r.text))) { try { const j = JSON.parse(wm[1]); if (j && j.cat && j.feat) apSaveWfPref(j); } catch { } }
+      const skRe = /```skill\s*\n?([\s\S]*?)```/g; let sm; while ((sm = skRe.exec(r.text))) { try { const j = JSON.parse(sm[1]); if (j && j.name) api('/api/skills', { method: 'POST', body: JSON.stringify({ name: String(j.name).slice(0, 40), desc: String(j.desc || ''), content: String(j.content || '') }) }).catch(() => { }); } catch { } }
       const cvRe = /```canvas\s*\n?([\s\S]*?)```/g; let cm; while ((cm = cvRe.exec(r.text))) { const spec = jsonLenient(cm[1]); if (spec && Array.isArray(spec.nodes) && spec.nodes.length) { (window._apAutoBuilt = window._apAutoBuilt || new Set()).add(JSON.stringify(spec)); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } }
       { const open = r.text.indexOf('```canvas'); if (open !== -1 && r.text.indexOf('```', open + 9) === -1) { const spec = jsonLenient(r.text.slice(open + 9)); if (spec && Array.isArray(spec.nodes) && spec.nodes.length) { (window._apAutoBuilt = window._apAutoBuilt || new Set()).add(JSON.stringify(spec)); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } } }
       if (r.compacted && r.summary) { apMsgs = [{ role: 'assistant', content: r.summary, meta: true }, ...apMsgs.slice(-4)]; toast('🗜 上下文接近上限，已自动压缩早前对话', 'ok'); }

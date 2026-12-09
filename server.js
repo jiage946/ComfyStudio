@@ -1696,7 +1696,7 @@ const server = http.createServer(async (req, res) => {
       } catch { }
       if (AGENT_SYS) sys += `\n\n以下是用户对助手的长期设定，始终优先遵守：\n${AGENT_SYS}`;
       if (zipNote) sys += zipNote;
-      sys += '\n\n当用户希望把某个做法、配方或提示词模板保存为「技能」时，输出一个 ```skill 围栏代码块，内容为 JSON：{"name":"技能名","desc":"一句话说明","content":"具体做法/模板"}，并告诉用户点卡片上的保存按钮即可存入技能库；普通对话不要输出该代码块。';
+      sys += '\n\n当用户希望把某个做法、配方或提示词模板保存为「技能」时，输出一个 ```skill 围栏代码块，内容为 JSON：{"name":"技能名","desc":"一句话说明","content":"具体做法/模板"}，系统会自动保存进技能库，你只需告知用户已保存；不要再让用户点击确认，普通对话不要输出该代码块。';
       /* 上下文超过预算 90% → 自动把旧对话压缩成摘要，仅保留最近 4 条原文（预算=供应商上下文长度，未知按 12000） */
       const CTX_BUDGET = Number(ap.ctx) > 0 ? Number(ap.ctx) : 12000;
       let ctxMsgs = msgs;

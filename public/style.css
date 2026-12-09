@@ -678,3 +678,4 @@ main:has(.cv-wrap) { max-width: none; padding: 0; }
 .ap-wfbtn.picked { background: var(--acc); border-color: var(--acc); color: #fff; }
 .ap-wfbtn:disabled { opacity: .45; cursor: default; }
 .ap-wfbtn.picked:disabled { opacity: 1; }
+.ap-sk-saved { margin-top: 6px; font-size: 11px; color: #7fe0b0; }
