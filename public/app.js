@@ -1524,9 +1524,11 @@ function apCanvasCardHtml(spec) {
   const name = (f) => { const t = (typeof cvFeat === 'function' && cvFeat(String(f))) ? cvFeat(String(f)).title : null; return t || String(f); };
   const key = JSON.stringify(spec);
   const auto = window._apAutoBuilt && window._apAutoBuilt.has(key);
-  const ns = Array.isArray(spec.nodes) ? spec.nodes : [];
+  const ns = (Array.isArray(spec.nodes) ? spec.nodes : []).filter(n => n && n.feat);
+  const rn = (Array.isArray(spec.nodes) ? spec.nodes : []).filter(n => n && !n.feat && !n.id);
   const bits = [];
   if (ns.length) bits.push(`${ns.length} 个节点 · ${(spec.links || []).length} 条连线：${esc(ns.map(n => name(n.feat)).join('、'))}`);
+  if (rn.length) bits.push(`重命名 ${rn.reduce((s, d) => s + Object.keys(d).length, 0)} 个节点`);
   if (Array.isArray(spec.keep) && spec.keep.length) bits.push(`只保留 ${spec.keep.length} 个节点（其余全部删除）`);
   if (Array.isArray(spec.remove) && spec.remove.length) bits.push(`删除 ${spec.remove.length} 个节点：${esc(spec.remove.join('、'))}`);
   const onlyOps = !ns.length;
@@ -1578,8 +1580,14 @@ async function apBuildCanvas(spec) {
   };
   const ups = (Array.isArray(spec.nodes) ? spec.nodes : []).filter(d => d && d.id && !d.feat && cvNode(String(d.id)) && ((d.params && typeof d.params === 'object') || typeof d.name === 'string'));
   ups.forEach(d => { const n = cvNode(String(d.id)); if (d.params && typeof d.params === 'object') n.params = { ...(n.params || {}), ...cvRatioParams(n.feat, d.params) }; if (typeof d.name === 'string') n.name = String(d.name).trim().slice(0, 24); });
+  const renames = [];
+  (Array.isArray(spec.nodes) ? spec.nodes : []).forEach(d => {
+    if (!d || typeof d !== 'object' || d.id || d.feat) return;
+    Object.keys(d).forEach(k => { if (typeof d[k] === 'string' && cvNode(String(k))) renames.push([String(k), String(d[k]).trim().slice(0, 24)]); });
+  });
+  renames.forEach(([id, nm]) => { cvNode(id).name = nm; });
   const defs = (Array.isArray(spec.nodes) ? spec.nodes : []).filter(n => n && n.id && typeof cvFeat === 'function' && cvFeat(String(n.feat)));
-  if (!defs.length && !ups.length && !(Array.isArray(spec.remove) && spec.remove.length) && !(Array.isArray(spec.keep) && spec.keep.length)) return toast('方案里没有可用的节点', 'err');
+  if (!defs.length && !ups.length && !renames.length && !(Array.isArray(spec.remove) && spec.remove.length) && !(Array.isArray(spec.keep) && spec.keep.length)) return toast('方案里没有可用的节点', 'err');
   const lks = (Array.isArray(spec.links) ? spec.links : []).filter(l => l && l.from && l.to && l.from !== l.to);
   const dep = {}; defs.forEach(d => { dep[d.id] = 0; });
   for (let i = 0; i < defs.length; i++) { let ch = false; lks.forEach(l => { if (dep[l.from] !== undefined && dep[l.to] !== undefined && dep[l.to] < dep[l.from] + 1) { dep[l.to] = dep[l.from] + 1; ch = true; } }); if (!ch) break; }
