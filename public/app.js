@@ -1516,6 +1516,9 @@ function jsonLenient(s) {
   while (st.length) out += st.pop() === '{' ? '}' : ']';
   try { return JSON.parse(out); } catch { return null; }
 }
+window._apAutoBuilt = new Set();
+try { window._apAutoBuilt = new Set(JSON.parse(localStorage.getItem('apAutoDone') || '[]')); } catch { }
+const apMarkAuto = (key) => { window._apAutoBuilt.add(key); try { localStorage.setItem('apAutoDone', JSON.stringify([...window._apAutoBuilt].slice(-300))); } catch { } };
 function apCanvasHasWork(spec) { return !!spec && ((Array.isArray(spec.nodes) && spec.nodes.length > 0) || (Array.isArray(spec.remove) && spec.remove.length > 0) || (Array.isArray(spec.keep) && spec.keep.length > 0)); }
 function apCanvasCardHtml(spec) {
   const name = (f) => { const t = (typeof cvFeat === 'function' && cvFeat(String(f))) ? cvFeat(String(f)).title : null; return t || String(f); };
@@ -1745,8 +1748,8 @@ async function apSend() {
       const wfRe = /```wf\s*\n?([\s\S]*?)```/g; let wm; while ((wm = wfRe.exec(r.text))) { try { const j = JSON.parse(wm[1]); if (j && j.cat && j.feat) apSaveWfPref(j); } catch { } }
       const skRe = /```skill\s*\n?([\s\S]*?)```/g; let sm; while ((sm = skRe.exec(r.text))) { try { const j = JSON.parse(sm[1]); if (j && j.name) api('/api/skills', { method: 'POST', body: JSON.stringify({ name: String(j.name).slice(0, 40), desc: String(j.desc || ''), content: String(j.content || '') }) }).catch(() => { }); } catch { } }
       const cvHasWork = apCanvasHasWork;
-      const cvRe = /```canvas\s*\n?([\s\S]*?)```/g; let cm; while ((cm = cvRe.exec(r.text))) { const spec = jsonLenient(cm[1]); if (cvHasWork(spec)) { (window._apAutoBuilt = window._apAutoBuilt || new Set()).add(JSON.stringify(spec)); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } }
-      { const open = r.text.indexOf('```canvas'); if (open !== -1 && r.text.indexOf('```', open + 9) === -1) { const spec = jsonLenient(r.text.slice(open + 9)); if (cvHasWork(spec)) { (window._apAutoBuilt = window._apAutoBuilt || new Set()).add(JSON.stringify(spec)); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } } }
+      const cvRe = /```canvas\s*\n?([\s\S]*?)```/g; let cm; while ((cm = cvRe.exec(r.text))) { const spec = jsonLenient(cm[1]); if (cvHasWork(spec)) { apMarkAuto(JSON.stringify(spec)); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } }
+      { const open = r.text.indexOf('```canvas'); if (open !== -1 && r.text.indexOf('```', open + 9) === -1) { const spec = jsonLenient(r.text.slice(open + 9)); if (cvHasWork(spec)) { apMarkAuto(JSON.stringify(spec)); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } } }
       if (r.compacted && r.summary) { apMsgs = [{ role: 'assistant', content: r.summary, meta: true }, ...apMsgs.slice(-4)]; toast('🗜 上下文接近上限，已自动压缩早前对话', 'ok'); }
       apMsgs.push({ role: 'assistant', content: r.text });
     }
