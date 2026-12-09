@@ -37,7 +37,7 @@ const api = async (path, opts) => {
   if (!r.ok || j.ok === false) throw new Error(j.error || ('HTTP ' + r.status));
   return j;
 };
-const fileUrl = (r, dl) => `/api/file?name=${encodeURIComponent(r.name)}&subfolder=${encodeURIComponent(r.subfolder || '')}&type=output${dl ? '&download=1' : ''}`;
+const fileUrl = (r, dl) => r.url || `/api/file?name=${encodeURIComponent(r.name)}&subfolder=${encodeURIComponent(r.subfolder || '')}&type=output${dl ? '&download=1' : ''}`;
 /* 下载：手机先走系统分享面板（iOS →「存储视频」进相册；Android → 存到相册/文件），桌面直接存文件 */
 async function dlResult(r) {
   const url = fileUrl(r, true);
@@ -1669,7 +1669,7 @@ function apMsgHtml(txt) {
 }
 function apRender() {
   const box = $('#apMsgs'); if (!box) return;
-  const att = (m) => ((m.files && m.files.length) ? `<div class="ap-att">📎 ${m.files.map(esc).join(' · ')}</div>` : '') + ((m.skills && m.skills.length) ? `<div class="ap-att">⚡ 已加载技能：${m.skills.map(esc).join(' · ')}</div>` : '');
+  const att = (m) => (m.img ? `<img class="ap-thumb" src="${m.img}" data-nm="${esc(m.imgName || '附图')}">` : '') + ((m.files && m.files.filter(n => n !== m.imgName).length) ? `<div class="ap-att">📎 ${m.files.filter(n => n !== m.imgName).map(esc).join(' · ')}</div>` : '') + ((m.skills && m.skills.length) ? `<div class="ap-att">⚡ 已加载技能：${m.skills.map(esc).join(' · ')}</div>` : '');
   box.innerHTML = (apMsgs.length ? apMsgs.map((m, i) => `<div class="ap-m ${m.role === 'user' ? 'me' : 'ai'}${m.meta ? ' ap-meta' : ''}">${m.meta ? '🗜 ' : ''}${att(m)}${apMsgHtml(m.content)}</div>`).join('') : '<div class="ap-empty">你好，我是内置创作助手 🎨<br>写提示词、出主意、问功能都可以<br>📎 传文件 · 输入 / 加载技能</div>')
     + (apBusy ? '<div class="ap-m ai ap-typing">思考中…</div>' : '');
   box.scrollTop = box.scrollHeight;
@@ -1677,6 +1677,7 @@ function apRender() {
   setTimeout(() => { box.scrollTop = box.scrollHeight; }, 350);
   $$('.ap-code-use', box).forEach(b => b.onclick = () => { try { apApplyText(decodeURIComponent(b.dataset.t)); } catch { } });
   $$('.ap-canvas-build', box).forEach(b => b.onclick = () => { try { apBuildCanvas(JSON.parse(decodeURIComponent(b.dataset.c))).catch(() => toast('搭建失败', 'err')); } catch { toast('方案解析失败', 'err'); } });
+  $$('.ap-thumb', box).forEach(el => el.onclick = () => openLightbox({ results: [{ kind: 'image', url: el.src, name: el.dataset.nm || '附图' }], idx: 0, feature: { title: el.dataset.nm || '附图' } }));
   $$('.ap-wfask', box).forEach(el => {
     if (el.dataset.done) return; el.dataset.done = '1';
     const cat = decodeURIComponent(el.dataset.cat);
@@ -1720,7 +1721,7 @@ async function apSend() {
   const img = apFiles.map(f => f.dataUrl).filter(Boolean)[0] || null;
   const skillIds = apSkills.map(s => s.id);
   const zipAt = apFiles.filter(f => f.kind === 'zip' && f.b64).map(f => ({ name: f.name, b64: f.b64 }));
-  apMsgs.push({ role: 'user', content: t || '（见附件）', files: apFiles.map(f => f.name), skills: apSkills.map(s => s.name), send: sendText, img, skillIds });
+  apMsgs.push({ role: 'user', content: t || '（见附件）', files: apFiles.map(f => f.name), imgName: (apFiles.find(f => f.dataUrl) || {}).name, skills: apSkills.map(s => s.name), send: sendText, img, skillIds });
   apFiles = []; apSkills = []; apRenderPrev();
   ta.value = '';
   apBusy = true; apRender();
