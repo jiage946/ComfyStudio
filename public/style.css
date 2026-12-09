@@ -687,3 +687,4 @@ main:has(.cv-wrap) { max-width: none; padding: 0; }
   body.agent-open .cv-settings { right: 14px; }
   body.agent-open .cv-dock { width: min(660px, calc(100% - 32px)); transform: translateX(-50%); }
 }
+.agent-side.ap-drop { outline: 2px dashed var(--acc); outline-offset: -6px; background: rgba(124, 108, 255, .06); }

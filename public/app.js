@@ -1754,6 +1754,18 @@ function wireAgentPanel() {
   $('#apClear').onclick = () => { apMsgs = []; apSave(); apRender(); };
   $('#apSend').onclick = apSend;
   $('#apFile').onclick = () => $('#apFileIn').click();
+  const apAddFiles = async (list) => {
+    for (const f of list) {
+      if (f.size > 15 * 1024 * 1024) { toast(`「${f.name}」超过 15MB，已跳过`, 'err'); continue; }
+      try { apFiles.push(await apReadFile(f)); } catch { toast(`「${f.name}」读取失败`, 'err'); }
+    }
+    apRenderPrev();
+  };
+  panel.addEventListener('dragover', e => { e.preventDefault(); panel.classList.add('ap-drop'); });
+  panel.addEventListener('dragleave', e => { if (!e.relatedTarget) panel.classList.remove('ap-drop'); });
+  panel.addEventListener('drop', e => { e.preventDefault(); panel.classList.remove('ap-drop'); if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) apAddFiles([...e.dataTransfer.files]); });
+  const taEl = $('#apTa');
+  if (taEl) taEl.addEventListener('paste', e => { const fs = e.clipboardData && e.clipboardData.files ? [...e.clipboardData.files] : []; if (fs.length) { e.preventDefault(); apAddFiles(fs); } });
   $('#apFileIn').onchange = async () => {
     for (const f of [...$('#apFileIn').files]) {
       if (f.size > 15 * 1024 * 1024) { toast(`「${f.name}」超过 15MB，已跳过`, 'err'); continue; }
