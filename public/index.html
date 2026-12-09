@@ -6,7 +6,7 @@
 <title>Comfy Studio · AI 创作工坊</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎨</text></svg>">
 <style>[hidden]{display:none!important}</style>
-<link rel="stylesheet" href="/style.css?v=121">
+<link rel="stylesheet" href="/style.css?v=123">
 </head>
 <body>
 <div class="bg-glow"></div>
@@ -60,6 +60,16 @@
       <label class="set-lab">🤖 Agent 供应商 <small style="color:var(--tx3)">任何 OpenAI 兼容 API：DeepSeek、Moonshot、SiliconFlow、Ollama、本地大模型… · 供右侧 🤖 助手使用</small></label>
       <div id="pvList" class="pv-list"></div>
       <div style="margin:2px 0 4px"><button class="btn ghost sm" id="pvAdd">＋ 添加供应商</button></div>
+      <label class="set-lab">⌨️ 本地 CLI Agent <small style="color:var(--tx3)">让右侧 🤖 助手改用容器内的命令行 Agent（Claude Code / Codex / DeepSeek Harness）。关闭时用上方 API 供应商</small></label>
+      <div style="display:flex;gap:8px;align-items:center;margin:2px 0 4px">
+        <select id="cliWhich" class="pv-in" style="flex:1"><option value="claude">Claude Code CLI</option><option value="codex">Codex CLI</option><option value="dsh">DeepSeek Harness CLI</option></select>
+        <button class="btn ghost sm" id="cliToggle">启用</button>
+      </div>
+      <div style="margin:2px 0 4px"><input id="cliModel" class="pv-in" placeholder="模型 ID（仅 Codex 需要：填 Strata 上的模型；其余留空）"></div>
+      <div id="cliHint" style="font-size:12px;color:var(--tx3);margin:0 0 4px"></div>
+      <div style="display:none">
+      </div>
+      <div id="cliState" style="font-size:12px;color:var(--tx3);margin:0 0 6px">检测中…</div>
       <label class="set-lab">显存联动（共用一张显卡时开启）</label>
       <label class="set-switch"><input type="checkbox" id="setAssist"><span class="sw"></span><span>开启后显示「清显存 / 收回显存」按钮，运行时自动让位腾显存；大模型用远程 API 就不用开</span></label>
       <div id="setVramWrap">
@@ -129,7 +139,7 @@
 
 <div class="toasts" id="toasts"></div>
 
-<script src="/app.js?v=121"></script>
-<script src="/canvas.js?v=121"></script>
+<script src="/app.js?v=123"></script>
+<script src="/canvas.js?v=123"></script>
 </body>
 </html>

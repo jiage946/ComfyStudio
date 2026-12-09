@@ -4,6 +4,7 @@
  * ==========================================================================*/
 'use strict';
 const http = require('http');
+const cp = require('child_process');
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
@@ -85,6 +86,42 @@ try {
   else if (typeof sc.agentUrl === 'string' && sc.agentUrl.trim()) AGENTS = [{ id: 'sk-legacy', name: 'strata', url: sc.agentUrl.trim(), key: typeof sc.agentKey === 'string' ? sc.agentKey : '', model: typeof sc.agentModel === 'string' ? sc.agentModel.trim() : '', active: true }]; // 旧版单配置自动迁移
 } catch { }
 const activeAgent = () => AGENTS.find(a => a.active) || AGENTS[0] || null;
+let CLI_AGENT = { on: false, which: 'claude', model: '' };
+try { const _sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); if (_sc.cliAgent && typeof _sc.cliAgent === 'object') { CLI_AGENT.on = !!_sc.cliAgent.on; if (['claude', 'codex', 'dsh'].includes(_sc.cliAgent.which)) CLI_AGENT.which = _sc.cliAgent.which; if (typeof _sc.cliAgent.model === 'string') CLI_AGENT.model = _sc.cliAgent.model; } } catch { }
+const CLI_NM = '/opt/cli-nm';
+const cliSpec = (which) => {
+  const mounted = fs.existsSync(CLI_NM + '/@anthropic-ai');
+  if (which === 'codex') return mounted ? { cmd: process.execPath, args0: [CLI_NM + '/@openai/codex/bin/codex.js'], label: 'codex' } : { cmd: 'codex', args0: [], label: 'codex' };
+  if (which === 'dsh') return mounted ? { cmd: process.execPath, args0: [CLI_NM + '/@deepseek-ai/dsh/lib/bin.js'], label: 'dsh' } : { cmd: 'dsh', args0: [], label: 'dsh' };
+  if (mounted) { const p = CLI_NM + '/@anthropic-ai/claude-code/bin/claude.exe'; if (fs.existsSync(p)) return { cmd: p, args0: [], label: 'claude' }; }
+  return { cmd: 'claude', args0: [], label: 'claude' };
+};
+function runCli(which, prompt, sys) {
+  return new Promise(resolve => {
+    const spec = cliSpec(which);
+    let cmd = spec.cmd, args = spec.args0.slice(), useStdin = false;
+    if (which === 'codex') { args = args.concat(['exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only', '-c', 'approval_policy="never"', '-c', 'model_provider="cs"', '-c', 'model_providers.cs.name="Strata"', '-c', `model_providers.cs.base_url="${STRATA.replace(/\/+$/, '')}/v1"`, '-c', 'model_providers.cs.env_key="CS_API_KEY"', ...(CLI_AGENT.model ? ['-c', `model="${CLI_AGENT.model}"`] : []), sys + '\n\n' + prompt]); }
+    else if (which === 'dsh') { args = args.concat(['headless', '--approval-policy', 'never', sys + '\n\n' + prompt]); }
+    else { args = args.concat(['-p', '--output-format', 'text', '--append-system-prompt', sys]); useStdin = true; }
+    const env = { ...process.env };
+    if (which === 'codex') env.CS_API_KEY = STRATA_KEY;
+    if (which === 'claude' && !env.ANTHROPIC_AUTH_TOKEN) { env.ANTHROPIC_BASE_URL = STRATA; env.ANTHROPIC_AUTH_TOKEN = STRATA_KEY; }
+    let child;
+    try { child = cp.spawn(cmd, args, { cwd: '/tmp', env }); } catch (e) { return resolve({ error: String(e && e.message || e) }); }
+    let out = '', err = '', done = false;
+    const fin = v => { if (!done) { done = true; resolve(v); } };
+    const tk = setTimeout(() => { try { child.kill('SIGKILL'); } catch { } fin({ error: 'CLI 响应超时（5 分钟）' }); }, 300000);
+    child.stdout.on('data', d => {
+      const s = String(d);
+      if (which === 'codex') { for (const ln of s.split('\n')) { let e = null; try { e = JSON.parse(ln); } catch { } if (e && e.type === 'item.completed' && e.item && e.item.type === 'agent_message' && e.item.text) out += (out ? '\n' : '') + e.item.text; } }
+      else out += s;
+    });
+    child.stderr.on('data', d => { if (err.length < 4000) err += String(d); });
+    child.on('error', e => { clearTimeout(tk); fin({ error: (e && e.code === 'ENOENT') ? ('容器内未找到 ' + spec.label + ' CLI') : String(e && e.message || e) }); });
+    child.on('close', code => { clearTimeout(tk); const t = out.trim(); if (t) fin({ text: t }); else fin({ error: String(err.trim() || ('进程退出码 ' + code)).slice(-400) }); });
+    if (useStdin) { child.stdin.write(prompt); child.stdin.end(); } else { try { child.stdin.end(); } catch { } }
+  });
+}
 const PUB = path.join(__dirname, 'public');
 const CLIENT_ID = crypto.randomUUID();
 const HISTORY_FILE = path.join(DATA_DIR, 'history.json');
@@ -1957,6 +1994,13 @@ const server = http.createServer(async (req, res) => {
         } catch { /* 压缩失败按原文继续 */ }
       }
       try {
+        if (CLI_AGENT.on) {
+          const transcript = msgs.map(m => (m.role === 'user' ? '用户：' : '助手：') + String(m.content).slice(0, 1500)).slice(-12).join('\n\n');
+          const cliPrompt = '【对话记录】\n' + transcript + '\n\n请直接回复用户的最后一条消息（用对话语言；如需要仍可输出 canvas / wf / skill 代码块，界面会自动渲染执行）。';
+          const outp = await runCli(CLI_AGENT.which || 'claude', cliPrompt, sys);
+          if (outp && outp.text) return send(res, 200, { ok: true, text: outp.text });
+          return send(res, 200, { ok: false, error: 'CLI ' + ((outp && outp.error) || '调用失败') });
+        }
         const apiMsgs = ctxMsgs.map(m => {
           let c = m.content;
           if (m.role === 'user' && Array.isArray(m.skillIds) && m.skillIds.length) { const ns = m.skillIds.map(skName).filter(Boolean); if (ns.length) c = `【本条消息加载技能：${ns.join('、')}】\n` + c; }
@@ -2177,6 +2221,21 @@ const server = http.createServer(async (req, res) => {
         progress: pr && pr.max ? Math.round(pr.value / pr.max * 100) : 0,
         pos,
       });
+    }
+    if (p === '/api/cliagent' && req.method === 'GET') {
+      const avail = {};
+      for (const k of ['claude', 'codex', 'dsh']) { try { const sp = cliSpec(k); const r = cp.spawnSync(sp.cmd, sp.args0.concat(['--version']), { timeout: 15000, stdio: 'ignore' }); avail[k] = !r.error && r.status === 0; } catch { avail[k] = false; } }
+      return send(res, 200, { ok: true, on: !!CLI_AGENT.on, which: CLI_AGENT.which, model: CLI_AGENT.model || '', available: avail });
+    }
+    if (p === '/api/cliagent' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (typeof body?.on === 'boolean') CLI_AGENT.on = body.on;
+      if (['claude', 'codex', 'dsh'].includes(body?.which)) CLI_AGENT.which = body.which;
+      if (typeof body?.model === 'string') CLI_AGENT.model = body.model.trim().slice(0, 80);
+      let sc = {}; try { sc = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { }
+      sc.cliAgent = { on: CLI_AGENT.on, which: CLI_AGENT.which, model: CLI_AGENT.model };
+      try { fs.writeFileSync(SETTINGS_FILE, JSON.stringify(sc)); } catch { }
+      return send(res, 200, { ok: true, on: CLI_AGENT.on, which: CLI_AGENT.which });
     }
     if (p === '/api/voices' && req.method === 'GET') {
       try {

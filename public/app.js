@@ -1361,6 +1361,30 @@ function openSettings() {
   const setMode = (mo) => { seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === mo)); seg.dataset.mode = mo; tip.textContent = MODE_TIP[mo]; };
   setMode('elastic');
   $('#pvAdd').onclick = () => pvForm(null);
+  const cliSel = $('#cliWhich'), cliBtn = $('#cliToggle'), cliState = $('#cliState'), cliModel = $('#cliModel'), cliHint = $('#cliHint');
+  let cliCfg = { on: false, which: 'claude' };
+  const CLI_LAB = { claude: 'Claude Code', codex: 'Codex', dsh: 'DSH' };
+  const drawCli = () => {
+    if (!cliSel) return;
+    cliSel.value = cliCfg.which || 'claude';
+    if (cliModel) { cliModel.value = cliCfg.model || ''; cliModel.style.display = cliSel.value === 'codex' ? '' : 'none'; }
+    if (cliHint) cliHint.textContent = cliSel.value === 'codex' ? 'Codex 走上方 Strata 网关，模型 ID 必填（如 qwen3.8-flash-next-unsloth-ud-iq4_xs）' : (cliSel.value === 'dsh' ? 'DSH 需要容器内有 DEEPSEEK_API_KEY，未配置时会报缺凭据' : 'Claude Code 自动走 Strata 的 Anthropic 接口，无需额外配置');
+    cliBtn.textContent = cliCfg.on ? '✓ 已启用（点此切回 API）' : '启用';
+    cliBtn.classList.toggle('primary', !!cliCfg.on);
+    const av = cliCfg.available || {};
+    cliState.innerHTML = ['claude', 'codex', 'dsh'].map(k => `${av[k] ? '✅' : '⚪️'} ${CLI_LAB[k]}`).join(' · ') + (cliCfg.on ? ` —— 助手当前走 <b>${esc(CLI_LAB[cliCfg.which] || '')}</b>（画布自动操作仍建议用 API 模式）` : '');
+  };
+  if (cliSel) {
+    api('/api/cliagent').then(r => { if (r && r.ok) { cliCfg = r; drawCli(); } }).catch(() => { if (cliState) cliState.textContent = 'CLI 状态获取失败'; });
+    const saveCli = async (patch) => { cliCfg = await api('/api/cliagent', { method: 'POST', body: JSON.stringify(patch) }); drawCli(); };
+    cliSel.onchange = () => saveCli({ which: cliSel.value, on: cliCfg.on });
+    if (cliModel) cliModel.onchange = () => saveCli({ model: cliModel.value.trim(), which: cliCfg.which });
+    cliBtn.onclick = async () => {
+      cliBtn.disabled = true;
+      try { cliCfg = await api('/api/cliagent', { method: 'POST', body: JSON.stringify({ on: !cliCfg.on, which: cliCfg.which }) }); drawCli(); toast(cliCfg.on ? `⌨️ 助手已切换为 ${CLI_LAB[cliCfg.which] || cliCfg.which}` : '已切回 API 供应商', 'ok'); } catch { }
+      cliBtn.disabled = false;
+    };
+  }
   api('/api/settings').then(s => { inp.value = s.comfyUrl || ''; stUrl.value = s.strataUrl || ''; stKey.value = s.strataKey || ''; vfUrl.value = s.vramFreeUrl || ''; vtUrl.value = s.vramTakeUrl || ''; setAssist(!!s.vramAssist); setMode(s.vramMode || 'elastic'); out.innerHTML = setAuditHtml(s.audit); save.disabled = false; renderProviders(s.providers || []); }).catch(() => { });
   seg.onclick = (e) => { const b = e.target.closest('button[data-m]'); if (b) setMode(b.dataset.m); };
   $('#setTest').onclick = async () => {
