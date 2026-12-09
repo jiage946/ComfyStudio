@@ -64,7 +64,8 @@ const COMBO_FIELDS = {
       for (const [id, n] of Object.entries(wf)) {
         if (!oi[n.class_type]) errs.push(`节点类型不存在: ${n.class_type}`);
         for (const [k, v] of Object.entries(n.inputs)) {
-          if (oi[n.class_type] && !inSpec(n.class_type, k) && !dynExtras.has(n.class_type + '.' + k)) errs.push(`${id}(${n.class_type}) 输入名不存在: ${k}`);
+          const dynOk = (cls, key) => { const dot = key.indexOf('.'); if (dot < 0) return false; const bs = inSpec(cls, key.slice(0, dot)); const s = bs ? JSON.stringify(bs) : ''; return s.includes('AUTOGROW_V3') || s.includes('DYNAMICCOMBO_V3'); };
+          if (oi[n.class_type] && !inSpec(n.class_type, k) && !dynOk(n.class_type, k) && !dynExtras.has(n.class_type + '.' + k)) errs.push(`${id}(${n.class_type}) 输入名不存在: ${k}`);
           if (Array.isArray(v) && v.length === 2 && typeof v[0] === 'string' && typeof v[1] === 'number') {
             if (!ids.has(v[0])) { errs.push(`${id}.${k} 指向不存在的节点 ${v[0]}`); continue; }
             const src = wf[v[0]].class_type;
@@ -78,7 +79,7 @@ const COMBO_FIELDS = {
                 if (it) {
                   const itStr = Array.isArray(it) ? '*' : String(it); // 枚举输入接连线视为通配，交由运行时
                   // 新版 ComfyUI 联合类型写成逗号串，如 "MESH,FILE_3D_GLB,..."
-                  const okType = itStr === '*' || ot === '*' || (itStr.includes(',') ? itStr.split(',').includes(ot) : itStr === ot);
+                  const okType = itStr === '*' || ot === '*' || itStr === 'COMFY_MATCHTYPE_V3' || (itStr.includes(',') ? itStr.split(',').includes(ot) : itStr === ot);
                   if (!okType) errs.push(`${id}.${k} 类型不匹配: ${ot} → ${n.class_type} 需要 ${itStr}`);
                 }
               }
@@ -89,7 +90,7 @@ const COMBO_FIELDS = {
         }
       }
       // 终端可达（Save* 或输出型文本节点）
-      const isTerm = n => n.class_type.startsWith('Save') || n.class_type === 'ShowText|pysssss' || n.class_type === 'WD14Tagger|pysssss';
+      const isTerm = n => n.class_type.startsWith('Save') || n.class_type === 'VHS_VideoCombine' || n.class_type === 'ShowText|pysssss' || n.class_type === 'WD14Tagger|pysssss';
       const term = Object.values(wf).find(isTerm);
       if (!term) errs.push('没有终端输出节点');
       const used = new Set();

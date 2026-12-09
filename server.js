@@ -114,6 +114,10 @@ const RATIOS_VID = [['16:9', 832, 480], ['9:16', 480, 832], ['1:1', 624, 624], [
 const RATIOS_SVD = [['16:9', 1024, 576], ['9:16', 576, 1024], ['1:1', 768, 768], ['1:1', 512, 512]];
 /* MiniMax H3 图像：面积基准 2048×2048，步长 32 */
 const RATIOS_H3 = [['1:1', 2048, 2048], ['4:3', 2304, 1728], ['3:4', 1728, 2304], ['16:9', 2720, 1536], ['9:16', 1536, 2720]];
+/* P-H3 Image（Pruna，MiniMax H3 底座）：最高 8MP，4090 安全档 1536 基 */
+const RATIOS_PH3 = [['1:1', 1536, 1536], ['4:3', 1776, 1328], ['3:4', 1328, 1776], ['16:9', 2112, 1184], ['9:16', 1184, 2112], ['1:1', 1024, 1024], ['3:2', 1536, 1024], ['2:3', 1024, 1536]];
+/* MOSS-Image：1024 级 distill LoRA 训练分辨率附近，16 对齐 */
+const RATIOS_MOSS = [['1:1', 1024, 1024], ['4:3', 1152, 896], ['3:4', 896, 1152], ['16:9', 1344, 768], ['9:16', 768, 1344], ['3:2', 1216, 832], ['2:3', 832, 1216]];
 /* MiniMax H3 视频：默认 1344×768，步长 32 */
 const RATIOS_H3V = [['16:9', 1344, 768], ['9:16', 768, 1344], ['1:1', 1024, 1024], ['4:3', 1152, 864], ['3:4', 864, 1152]];
 /* MiniMax 官方分辨率档位：按百万像素（宽高自动取 32 的倍数） */
@@ -246,6 +250,20 @@ const FEATURES = [
     hasShift: true,
   },
   {
+    id: 'qwen-multi', cat: 't2i', kind: 'qwenMulti', icon: '👥',
+    title: 'Qwen 多参考生图', sub: '多张参考合成 · 2.1',
+    desc: 'Qwen-Image 2.1 多参考生图：场景图+人物图等多张参考合成一张（首张建议放场景，人物用上半身裁切效果最好）。',
+    tags: ['多参考合成', '中文渲染', '角色一致'],
+    models: [{ v: 'qwen_image_2.1_int8_convrot.safetensors', label: 'Qwen-Image 2.1 int8' }],
+    quickLora: 'turbo', quickNote: '8 步 Turbo 极速模式',
+    ratios: [['1:1', 1024, 1024], ['4:3', 1216, 832], ['3:4', 832, 1216], ['16:9', 1344, 768], ['9:16', 768, 1344]],
+    defaults: { steps: 28, cfg: 3, sampler: 'euler', scheduler: 'simple', negative: '' },
+    inputs: { image: 3 },
+    inputLabels: ['参考图 1（场景/构图，必传）', '参考图 2（人物，可选）', '参考图 3（可选）'],
+    optionalImages: true,
+    promptPlaceholder: '例如：参考图1的场景中，图2的人物坐在木凳上，自然光，全身照',
+  },
+  {
     id: 'sd35', cat: 't2i', kind: 'sd', latent: 'sd3', icon: '🧊',
     title: 'SD3.5 Large', sub: 'Stable Diffusion 3.5 旗舰',
     desc: 'MMDiT 架构三代目，构图理解与多主题一致性出色，文字渲染也不俗。',
@@ -309,6 +327,28 @@ const FEATURES = [
     defaults: { steps: 6, cfg: 1, sampler: 'euler', scheduler: 'simple' },
   },
   {
+    id: 'ph3-image', cat: 't2i', kind: 'ph3', icon: '🅿️',
+    title: 'P-H3 文生图', sub: 'Pruna 8 步 · 文字渲染',
+    desc: 'Pruna P-H3（MiniMax H3 底座）w4a8 本地推理。8 步无 CFG 直出，文字渲染、海报与复杂排版能力极强，最高 8MP。',
+    tags: ['8 步极速', '文字渲染', '省显存'],
+    models: [{ v: 'p-h3-image_w4a8.safetensors', label: 'P-H3 w4a8' }],
+    ratios: RATIOS_PH3,
+    defaults: { steps: 8, cfg: 1 },
+  },
+  {
+    id: 'moss-t2i', cat: 't2i', kind: 'moss', icon: '🌿',
+    title: 'MOSS 文生图', sub: '中文语义强 · 12 步',
+    desc: 'MOSS-Image int8 本地推理，中文语义理解与自然语言描述能力突出。12 步 Turbo 蒸馏直出，适合中文提示词快速出图。',
+    tags: ['中文语义', '12 步极速', '自然语言'],
+    models: [{ v: 'moss_image_sft_int8_convrot.safetensors', label: 'MOSS SFT int8' }],
+    loras: [
+      { v: 'Moss_image/12_step_turbo_moss_1024_distill_v8_r64_weightsx2.safetensors', label: '12 步 Turbo（默认）' },
+      { v: 'Moss_image/MOSS-Image-SFT-8-steps.safetensors', label: '8 步极速' },
+    ],
+    ratios: RATIOS_MOSS,
+    defaults: { steps: 12, cfg: 1, sampler: 'euler', scheduler: 'simple', negative: '' },
+  },
+  {
     id: 'portrait', cat: 't2i', kind: 'portrait', icon: '👤',
     title: '肖像大师', sub: 'Portrait Master 捏脸 · SDXL',
     desc: '可视化"捏脸"出写实人像：镜头、性别、年龄、表情、发型发色、灯光全参数调节，40+ 细节自动编排成提示词。',
@@ -335,6 +375,28 @@ const FEATURES = [
     tags: ['透明通道', '发丝级', '秒出'],
     models: [{ v: 'birefnet.safetensors', label: 'BiRefNet' }],
     defaults: {}, inputs: { image: 1 },
+  },
+  {
+    id: 'ph3-edit', cat: 'edit', kind: 'ph3', icon: '🅿️',
+    title: 'P-H3 图片编辑', sub: '一句话改图 · 保结构',
+    desc: '上传一张图 + 一句话指令：改内容、换背景、换风格，主体结构保持一致。P-H3 编辑能力（8 步）。',
+    tags: ['指令编辑', '保结构', '8 步'],
+    models: [{ v: 'p-h3-image_w4a8.safetensors', label: 'P-H3 w4a8' }],
+    defaults: { steps: 8, cfg: 1 },
+    inputs: { image: 1 },
+    inputLabels: ['要编辑的图片'],
+    promptPlaceholder: '例如：把她的衣服换成红色旗袍，保持人物姿态和背景不变',
+  },
+  {
+    id: 'h3-edit', cat: 'edit', kind: 'h3Edit', icon: '🌠',
+    title: 'H3 图片编辑', sub: 'MiniMax 6 步 · 高保真',
+    desc: 'MiniMax H3 图像模型本地编辑：上传一张图 + 自然语言指令，改内容/背景/风格，结构与细节保真度高，6 步极速。',
+    tags: ['指令编辑', '6 步极速', '高保真'],
+    models: [{ v: 'minimax_h3_image_pruned_int8_convrot.safetensors', label: 'H3 Image int8' }],
+    defaults: { steps: 6, cfg: 1 },
+    inputs: { image: 1 },
+    inputLabels: ['要编辑的图片'],
+    promptPlaceholder: '例如：把背景换成雪山湖泊，保持人物不变',
   },
   {
     id: 'qwen-edit', cat: 'edit', kind: 'qwenEdit', icon: '🪄',
@@ -553,6 +615,18 @@ const FEATURES = [
   },
   /* ---------------- 音乐 · 音频 ---------------- */
   {
+    id: 'wan-animate', cat: 'video', kind: 'wanAnimate', icon: '🎭',
+    title: 'Wan 动作迁移', sub: '人物图 + 驱动视频',
+    desc: '上传一张人物图 + 一段动作视频：让 TA 跳出同样的动作（Wan2.2-Animate，6 步极速，保留原视频音轨，77 帧）。',
+    tags: ['动作迁移', '角色替换', '原声保留'],
+    models: [{ v: 'Wan2.2/Animate/Wan2_2-Animate-14B_fp8_e4m3fn_scaled_KJ.safetensors', label: 'Wan2.2-Animate fp8' }],
+    ratios: [['9:16', 480, 832], ['16:9', 832, 480]],
+    defaults: { frames: 77, fps: 16, steps: 6, cfg: 1 },
+    inputs: { image: 1, video: 1 },
+    inputLabels: ['参考人物图（要出场的角色）', '驱动视频（动作来源）'],
+    promptPlaceholder: '可选：补充画面描述，例如：角色在舞台上跳舞，灯光温暖',
+  },
+  {
     id: 'music', cat: 'audio', kind: 'music', icon: '🎵',
     title: 'AI 写歌', sub: 'MiniMax Music 3 · 本地生成',
     desc: '风格描述 + 歌词，生成完整歌曲（人声 + 伴奏），支持 [verse] [chorus] [bridge] 段落标记，最长 6 分钟。',
@@ -594,6 +668,120 @@ function seedIn(params) {
 }
 
 const BUILD = {
+  /* P-H3 Image（Pruna P-Image-OSS，MiniMax H3 底座）：8 步 ManualSigmas 无 CFG；带上传图即编辑模式 */
+  ph3(f, p, up) {
+    const nodes = {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: p.model || f.models[0].v, weight_dtype: 'default' } },
+      '2': { class_type: 'MiniMaxH3SigmaShift', inputs: { model: ['1', 0], shift_video: 1, shift_audio: 1 } },
+      '3': { class_type: 'CLIPLoader', inputs: { clip_name: 'p-h3-image_text_encoder_w4a8.safetensors', type: 'minimax', device: 'default' } },
+      '4': { class_type: 'VAELoader', inputs: { vae_name: 'p-h3-image_vae_int8_convrot.safetensors' } },
+    };
+    let cond = { clip: ['3', 0], prompt: p.prompt || '', width: p.w || 1536, height: p.h || 1536 };
+    if (up && up.image) {
+      nodes['5'] = { class_type: 'LoadImage', inputs: { image: up.image } };
+      cond = { clip: ['3', 0], vae: ['4', 0], 'images.image_1': ['5', 0], prompt: 'Edit <Picture 1>. ' + (p.prompt || ''), width: 0, height: 0 };
+    }
+    nodes['6'] = { class_type: 'PH3ImageConditioning', inputs: cond };
+    nodes['7'] = { class_type: 'BasicGuider', inputs: { model: ['2', 0], conditioning: ['6', 0] } };
+    nodes['8'] = { class_type: 'KSamplerSelect', inputs: { sampler_name: 'euler' } };
+    nodes['9'] = { class_type: 'RandomNoise', inputs: { noise_seed: seedIn(p).seed } };
+    nodes['10'] = { class_type: 'ManualSigmas', inputs: { sigmas: '1.0, 0.984753, 0.967905, 0.951688, 0.925372, 0.881923, 0.810083, 0.528718, 0.0' } };
+    nodes['11'] = { class_type: 'SamplerCustomAdvanced', inputs: { noise: ['9', 0], guider: ['7', 0], sampler: ['8', 0], sigmas: ['10', 0], latent_image: ['6', 1] } };
+    nodes['12'] = { class_type: 'VAEDecode', inputs: { samples: ['11', 0], vae: ['4', 0] } };
+    nodes['13'] = { class_type: 'SaveImage', inputs: { images: ['12', 0], filename_prefix: `studio/${f.id}` } };
+    return nodes;
+  },
+
+  /* MOSS-Image：CLIPTextEncode + Flux2 latent + 12步 Turbo LoRA（实测图） */
+  moss(f, p) {
+    const nodes = {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: p.model || f.models[0].v, weight_dtype: 'default' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen3.5_9b_w4a8_gptq.safetensors', type: 'moss_image', device: 'default' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'flux2-vae.safetensors' } },
+      '4': { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text: p.prompt || '' } },
+      '5': { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text: p.negative || '' } },
+      '7': { class_type: 'EmptyFlux2LatentImage', inputs: { width: p.w || 1024, height: p.h || 1024, batch_size: 1 } },
+    };
+    let modelRef = ['1', 0];
+    const lora = p.lora || (f.loras && f.loras[0] && f.loras[0].v);
+    if (lora) { nodes['6'] = { class_type: 'LoraLoaderModelOnly', inputs: { lora_name: lora, strength_model: 1, model: modelRef } }; modelRef = ['6', 0]; }
+    nodes['8'] = { class_type: 'KSampler', inputs: { ...seedIn(p), steps: p.steps || 12, cfg: p.cfg ?? 1, sampler_name: p.sampler || 'euler', scheduler: p.scheduler || 'simple', denoise: 1, model: modelRef, positive: ['4', 0], negative: ['5', 0], latent_image: ['7', 0] } };
+    nodes['9'] = { class_type: 'VAEDecode', inputs: { samples: ['8', 0], vae: ['3', 0] } };
+    nodes['10'] = { class_type: 'SaveImage', inputs: { images: ['9', 0], filename_prefix: `studio/${f.id}` } };
+    return nodes;
+  },
+
+  /* MiniMax H3 图片编辑：ResizeImageMaskNode 对齐 → MiniMaxH3ImageConditioning（实测图） */
+  h3Edit(f, p, up) {
+    if (!up.image) throw httpErr(400, '请先上传一张图片');
+    return {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: p.model || f.models[0].v, weight_dtype: 'default' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen3vl_32b_minimax_h3_int8_convrot.safetensors', type: 'minimax', device: 'default' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'minimax_h3_image_vae_fp16.safetensors' } },
+      '4': { class_type: 'LoadImage', inputs: { image: up.image } },
+      '8': { class_type: 'MiniMaxH3ImageConditioning', inputs: { clip: ['2', 0], vae: ['3', 0], prompt: p.prompt || '', width: 0, height: 0, 'images.image_1': ['4', 0] } },
+      '9': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['8', 0] } },
+      '10': { class_type: 'KSampler', inputs: { ...seedIn(p), steps: 6, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise: 1, model: ['1', 0], positive: ['8', 0], negative: ['9', 0], latent_image: ['8', 1] } },
+      '11': { class_type: 'VAEDecode', inputs: { samples: ['10', 0], vae: ['3', 0] } },
+      '12': { class_type: 'SaveImage', inputs: { images: ['11', 0], filename_prefix: `studio/${f.id}` } },
+    };
+  },
+
+  /* Wan2.2-Animate 动作迁移（实测验证图）：参考人物图 + 驱动视频 → 角色视频，原音轨回填 */
+  wanAnimate(f, p, up) {
+    if (!up.image) throw httpErr(400, '请先上传参考人物图');
+    if (!up.video) throw httpErr(400, '请先上传驱动视频');
+    const w = p.w || 480, h = p.h || 832, len = 77, mres = Math.min(w, h);
+    return {
+      '1': { class_type: 'LoadImage', inputs: { image: up.image } },
+      '2': { class_type: 'VHS_LoadVideo', inputs: { video: up.video, force_rate: 16, custom_width: w, custom_height: h, frame_load_cap: len, skip_first_frames: 0, select_every_nth: 1 } },
+      '3': { class_type: 'ImageResizeKJv2', inputs: { image: ['1', 0], width: w, height: h, upscale_method: 'lanczos', keep_proportion: 'crop', pad_color: '0, 0, 0', crop_position: 'bottom', divisible_by: 16, device: 'cpu' } },
+      '4': { class_type: 'DWPreprocessor', inputs: { image: ['2', 0], detect_hand: 'enable', detect_body: 'enable', detect_face: 'disable', resolution: mres, bbox_detector: 'yolox_l.torchscript.pt', pose_estimator: 'dw-ll_ucoco_384_bs5.torchscript.pt', scale_stick_for_xinsr_cn: 'disable' } },
+      '5': { class_type: 'DWPreprocessor', inputs: { image: ['2', 0], detect_hand: 'disable', detect_body: 'disable', detect_face: 'enable', resolution: mres, bbox_detector: 'yolox_l.torchscript.pt', pose_estimator: 'dw-ll_ucoco_384_bs5.torchscript.pt', scale_stick_for_xinsr_cn: 'disable' } },
+      '6': { class_type: 'CLIPLoader', inputs: { clip_name: 'wan2.1/umt5_xxl_fp8_e4m3fn_scaled.safetensors', type: 'wan' } },
+      '7': { class_type: 'CLIPTextEncode', inputs: { clip: ['6', 0], text: p.prompt || 'The character moves naturally, high quality' } },
+      '8': { class_type: 'CLIPTextEncode', inputs: { clip: ['6', 0], text: p.negative || NEG_VIDEO } },
+      '9': { class_type: 'CLIPVisionLoader', inputs: { clip_name: 'clip_vision_h.safetensors' } },
+      '10': { class_type: 'CLIPVisionEncode', inputs: { clip_vision: ['9', 0], image: ['1', 0], crop: 'none' } },
+      '11': { class_type: 'UNETLoader', inputs: { unet_name: p.model || f.models[0].v, weight_dtype: 'default' } },
+      '12': { class_type: 'LoraLoaderModelOnly', inputs: { model: ['11', 0], lora_name: 'Wan2.1/lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors', strength_model: 1 } },
+      '13': { class_type: 'LoraLoaderModelOnly', inputs: { model: ['12', 0], lora_name: 'Wan2.2/WanAnimate_relight_lora_fp16.safetensors', strength_model: 1 } },
+      '14': { class_type: 'ModelSamplingSD3', inputs: { model: ['13', 0], shift: 8 } },
+      '15': { class_type: 'VAELoader', inputs: { vae_name: 'Wan_2.1/wan_2.1_vae.safetensors' } },
+      '16': { class_type: 'WanAnimateToVideo', inputs: { positive: ['7', 0], negative: ['8', 0], vae: ['15', 0], clip_vision_output: ['10', 0], reference_image: ['3', 0], face_video: ['5', 0], pose_video: ['4', 0], width: w, height: h, length: len, batch_size: 1, continue_motion_max_frames: 5, video_frame_offset: 0 } },
+      '17': { class_type: 'KSampler', inputs: { ...seedIn(p), steps: 6, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise: 1, model: ['14', 0], positive: ['16', 0], negative: ['16', 1], latent_image: ['16', 2] } },
+      '18': { class_type: 'TrimVideoLatent', inputs: { samples: ['17', 0], trim_amount: ['16', 3] } },
+      '19': { class_type: 'VAEDecode', inputs: { samples: ['18', 0], vae: ['15', 0] } },
+      '20': { class_type: 'VHS_VideoCombine', inputs: { images: ['19', 0], audio: ['2', 2], frame_rate: 16, loop_count: 0, filename_prefix: `studio/${f.id}`, format: 'video/h264-mp4', pingpong: false, save_output: true } },
+    };
+  },
+
+  /* Qwen-Image 2.1 多参考生图（实测验证图）：多张参考图 → 一张合成；quick=Turbo 8 步档 */
+  qwenMulti(f, p, up) {
+    const nodes = {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: p.quick ? 'qwen_image_2.1_turbo_int8_convrot.safetensors' : (p.model || f.models[0].v), weight_dtype: 'default' } },
+      '2': { class_type: 'QwenImage21Cache', inputs: { model: ['1', 0], device: 'auto', dtype: 'default' } },
+      '3': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen3vl_8b_int8_convrot.safetensors', type: 'qwen_image' } },
+      '4': { class_type: 'VAELoader', inputs: { vae_name: 'qwen_image_2.1_vae_bf16.safetensors' } },
+      '20': { class_type: 'TextEncodeQwenImage21', inputs: { clip: ['3', 0], prompt: p.prompt || '', negative_prompt: p.negative || '', resolution: p.quick ? 1024 : 768 } },
+      '30': { class_type: 'EmptyLatentImage', inputs: { width: p.w || 1024, height: p.h || 1024, batch_size: p.batch || 1 } },
+      '32': { class_type: 'CFGGuider', inputs: { model: ['2', 0], positive: ['20', 0], negative: ['20', 1], cfg: p.quick ? 1 : (p.cfg ?? 3) } },
+      '33': { class_type: 'KSamplerSelect', inputs: { sampler_name: 'euler' } },
+      '34': { class_type: 'RandomNoise', inputs: { noise_seed: seedIn(p).seed } },
+    };
+    if (!up.image) throw httpErr(400, '请先上传至少一张参考图');
+    nodes['10'] = { class_type: 'LoadImage', inputs: { image: up.image } };
+    nodes['20'].inputs['images.image_1'] = ['10', 0];
+    if (up.image2) { nodes['11'] = { class_type: 'LoadImage', inputs: { image: up.image2 } }; nodes['20'].inputs['images.image_2'] = ['11', 0]; }
+    if (up.image3) { nodes['12'] = { class_type: 'LoadImage', inputs: { image: up.image3 } }; nodes['20'].inputs['images.image_3'] = ['12', 0]; }
+    if (p.quick) nodes['31'] = { class_type: 'ManualSigmas', inputs: { sigmas: '1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0' } };
+    else nodes['31'] = { class_type: 'BasicScheduler', inputs: { model: ['2', 0], scheduler: 'simple', steps: p.steps || 28, denoise: 1 } };
+    nodes['35'] = { class_type: 'SamplerCustomAdvanced', inputs: { noise: ['34', 0], guider: ['32', 0], sampler: ['33', 0], sigmas: ['31', 0], latent_image: ['30', 0] } };
+    nodes['36'] = { class_type: 'VAEDecode', inputs: { samples: ['35', 0], vae: ['4', 0] } };
+    nodes['37'] = { class_type: 'SaveImage', inputs: { images: ['36', 0], filename_prefix: `studio/${f.id}` } };
+    return nodes;
+  },
+
   /* SD1.5 / SDXL checkpoint 系 */
   sd(f, p) {
     const nodes = {

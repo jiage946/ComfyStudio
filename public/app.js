@@ -302,7 +302,7 @@ function renderStudio() {
         </div>` : ''}
 
         ${f.quickLora ? `
-        <div class="field"><label class="switch"><input type="checkbox" id="quick" ${F.quick ? 'checked' : ''}><span class="track"></span>⚡ 4 步极速模式（Lightning）</label></div>` : ''}
+        <div class="field"><label class="switch"><input type="checkbox" id="quick" ${F.quick ? 'checked' : ''}><span class="track"></span>${f.quickNote || '4 步极速模式（Lightning）'}</label></div>` : ''}
 
         ${f.ratios ? `
         <div class="field"><label>画面比例${f.mp ? ' · 分辨率按官方百万像素档位' : ''}</label><div class="ratio-grid" id="ratioGrid">
