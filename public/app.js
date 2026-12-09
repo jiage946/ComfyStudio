@@ -1576,8 +1576,8 @@ async function apBuildCanvas(spec) {
     }
     return p;
   };
-  const ups = (Array.isArray(spec.nodes) ? spec.nodes : []).filter(d => d && d.id && !d.feat && cvNode(String(d.id)) && d.params && typeof d.params === 'object');
-  ups.forEach(d => { const n = cvNode(String(d.id)); n.params = { ...(n.params || {}), ...cvRatioParams(n.feat, d.params) }; });
+  const ups = (Array.isArray(spec.nodes) ? spec.nodes : []).filter(d => d && d.id && !d.feat && cvNode(String(d.id)) && ((d.params && typeof d.params === 'object') || typeof d.name === 'string'));
+  ups.forEach(d => { const n = cvNode(String(d.id)); if (d.params && typeof d.params === 'object') n.params = { ...(n.params || {}), ...cvRatioParams(n.feat, d.params) }; if (typeof d.name === 'string') n.name = String(d.name).trim().slice(0, 24); });
   const defs = (Array.isArray(spec.nodes) ? spec.nodes : []).filter(n => n && n.id && typeof cvFeat === 'function' && cvFeat(String(n.feat)));
   if (!defs.length && !ups.length && !(Array.isArray(spec.remove) && spec.remove.length) && !(Array.isArray(spec.keep) && spec.keep.length)) return toast('方案里没有可用的节点', 'err');
   const lks = (Array.isArray(spec.links) ? spec.links : []).filter(l => l && l.from && l.to && l.from !== l.to);
@@ -1590,6 +1590,7 @@ async function apBuildCanvas(spec) {
   const mkNode = (d, x, y) => {
     const id = 'n' + (CV.seq++);
     const node = { id, feat: String(d.feat), x, y, params: cvRatioParams(d.feat, d.params), uploads: {}, out: [], status: 'idle' };
+    if (d.name) node.name = String(d.name).trim().slice(0, 24);
     if (d.content && cvFeat(node.feat).kind === 'agent_text') { node.out = [{ kind: 'text', content: String(d.content) }]; node.status = 'done'; }
     CV.nodes.push(node);
     return id;

@@ -233,7 +233,7 @@ function cvNodeHtml(n) {
   const st = n.status === 'run' ? '<span class="cv-ts run">运行中…</span>' : n.status === 'err' ? `<span class="cv-ts err" title="${esc(n.err || '')}">失败</span>` : n.status === 'done' ? '<span class="cv-ts ok">✓</span>' : '';
   return `
   ${sel ? `<div class="cv-tools">${r && r.kind !== 'text' ? `<button data-t="dl" title="下载">⬇</button>` : ''}<button data-t="del" title="删除">🗑</button></div>` : ''}
-  <div class="cv-title"><b>${esc(f.title)}</b>${st}</div>
+  <div class="cv-title"><b class="cv-tname" title="双击重命名">${esc(n.name ? n.name + ' · ' + f.title : f.title)}</b>${st}</div>
   <div class="cv-card${sel ? ' sel' : ''}" style="height:${cardH}px;width:${cardW}px${cardW < 270 ? ';margin:0 auto' : ''}">
     ${cvPreviewHtml(n)}
     ${(f.kind === 'compare' ? cvCmpUrls(n).every(Boolean) : r && (prim === 'image' || prim === 'video' || prim === 'text') && n.status !== 'run') ? `<button class="cv-zoom" title="${prim === 'text' ? '查看全文' : '放大查看'}"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8M10.5 7.8v5.4M7.8 10.5h5.4"/></svg></button>` : ''}
@@ -453,6 +453,14 @@ function cvPickFile(accept, cb) {
 /* ---------------- 节点事件 ---------------- */
 function cvBindNode(el, n) {
   const card = el.querySelector('.cv-card');
+  const tn = el.querySelector('.cv-tname');
+  if (tn) tn.addEventListener('dblclick', (e) => {
+    e.stopPropagation(); e.preventDefault();
+    const v = prompt('重命名节点（留空恢复默认名称）', n.name || '');
+    if (v === null) return;
+    n.name = String(v).trim().slice(0, 24);
+    cvSave(); cvRenderNodes();
+  });
   card.addEventListener('pointerdown', (e) => {
     if (e.target.closest('.cv-dot, .cv-zoom, audio')) return;
     e.preventDefault();
