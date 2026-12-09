@@ -1875,13 +1875,16 @@ const server = http.createServer(async (req, res) => {
       if (!ap) return send(res, 200, { ok: false, error: '请先在设置 → Agent 供应商里添加并启用一个大模型 API' });
       const base = normBase(ap.url);
       let sys = '你是 Comfy Studio（本地 AI 图像/视频/音乐创作工坊，基于 ComfyUI + RTX 4090）内置的创作助手。帮助用户：写和优化画面提示词、解释 AI 创作概念、给构图与风格思路、说明工坊功能用法。用用户的语言回答，简洁自然、不用过多格式；当给出可直接用于绘图/生成的提示词时，务必把提示词正文单独放在 \`\`\`text 代码块中（正向与负向分成两个块，负向块用 \`\`\`text negative 标注），代码块外的文字只做说明——界面会把代码块渲染成可一键「用作提示词」。';
+      const allSkills = loadSkills();
+      const skName = id => { const s = allSkills.find(x => x.id === String(id)); return s ? s.name : null; };
       let acc = '';
-      for (const s of loadSkills()) { const blk = `【${s.name}】${s.desc || ''}\n${String(s.content || '').slice(0, 800)}`; if (acc.length + blk.length > 5000) break; acc += (acc ? '\n\n' : '') + blk; }
+      for (const s of allSkills) { const blk = `【${s.name}】${s.desc || ''}\n${String(s.content || '').slice(0, 800)}`; if (acc.length + blk.length > 5000) break; acc += (acc ? '\n\n' : '') + blk; }
       if (acc) sys += `\n\n你已学会以下技能，处理相关请求时优先运用：\n${acc}`;
+      if (allSkills.length) { const names = allSkills.map(s => s.name).slice(0, 60).join('、'); sys += `\n\n【技能库】用户可加载的技能共 ${allSkills.length} 个：${names}。用户消息开头的【本条消息加载技能：…】标记表示该条消息附带了这些技能（其正文已注入上文，标记里的名称就是用户说的「这个技能」）。用户提到某个技能名时，即使它未加载，也要承认它存在；需要用到它的具体做法但未加载时，提示用户点 ⚡ 加载该技能。`; }
       const needSk = [...new Set(msgs.flatMap(m => m.skillIds))];
       if (needSk.length) {
-        const allSk = loadSkills(); let acc2 = '';
-        for (const id of needSk) { const s = allSk.find(x => x.id === id); if (!s || acc.includes(`【${s.name}】`)) continue; const blk = `【${s.name}】${s.desc || ''}\n${String(s.content || '').slice(0, 2000)}`; if ((acc2 + blk).length > 6000) break; acc2 += (acc2 ? '\n\n' : '') + blk; }
+        let acc2 = '';
+        for (const id of needSk) { const s = allSkills.find(x => x.id === String(id)); if (!s || acc.includes(`【${s.name}】`)) continue; const blk = `【${s.name}】${s.desc || ''}\n${String(s.content || '').slice(0, 2000)}`; if ((acc2 + blk).length > 6000) break; acc2 += (acc2 ? '\n\n' : '') + blk; }
         if (acc2) sys += `\n\n用户显式加载了以下技能，请严格运用其中的做法回答：\n${acc2}`;
       }
       const cvNodesDesc = FEATURES.map(f => f.id + '=' + f.title).join('；') + '；_agent_text=Agent文本（用大模型生成提示词）';
@@ -1954,7 +1957,11 @@ const server = http.createServer(async (req, res) => {
         } catch { /* 压缩失败按原文继续 */ }
       }
       try {
-        const apiMsgs = ctxMsgs.map(m => m.img ? { role: m.role, content: [{ type: 'text', text: m.content }, { type: 'image_url', image_url: { url: m.img } }] } : { role: m.role, content: m.content });
+        const apiMsgs = ctxMsgs.map(m => {
+          let c = m.content;
+          if (m.role === 'user' && Array.isArray(m.skillIds) && m.skillIds.length) { const ns = m.skillIds.map(skName).filter(Boolean); if (ns.length) c = `【本条消息加载技能：${ns.join('、')}】\n` + c; }
+          return m.img ? { role: m.role, content: [{ type: 'text', text: c }, { type: 'image_url', image_url: { url: m.img } }] } : { role: m.role, content: c };
+        });
         const r = await req2(`${base}/v1/chat/completions`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...(ap.key ? { Authorization: 'Bearer ' + ap.key } : {}) },
