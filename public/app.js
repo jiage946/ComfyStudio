@@ -1542,6 +1542,13 @@ function apCanvasHtml(raw) {
 }
 async function apBuildCanvas(spec) {
   if (!CV.loaded) { CV.loaded = true; try { await cvFetch(); } catch { } }
+  if (Array.isArray(spec.keep) && spec.keep.length) {
+    const kp = new Set(spec.keep.map(String));
+    CV.nodes = CV.nodes.filter(n => kp.has(n.id));
+    CV.links = CV.links.filter(l => kp.has(l.from) && kp.has(l.to));
+    CV.groups.forEach(g => { g.members = (g.members || []).filter(m => kp.has(m)); });
+    CV.groups = CV.groups.filter(g => g.members.length);
+  }
   if (Array.isArray(spec.remove) && spec.remove.length) {
     const rm = new Set(spec.remove.map(String));
     CV.nodes = CV.nodes.filter(n => !rm.has(n.id));
