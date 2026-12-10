@@ -1850,8 +1850,9 @@ async function apSend() {
   apBusy = false; apSave(); apRender();
 }
 function wireAgentPanel() {
-  const panel = $('#agentPanel'), btn = $('#chatBtn');
-  if (!panel || !btn) return;
+  const panel = $('#agentPanel');
+  if (!panel) return;
+  document.addEventListener('click', (e) => { if (e.target.closest('#chatBtn')) setOpen(panel.hidden); });
   const desktop = () => matchMedia('(min-width: 901px)').matches;
   const setOpen = (on) => {
     panel.hidden = !on;
@@ -1859,10 +1860,8 @@ function wireAgentPanel() {
     try { localStorage.setItem('studioAgentOpen', on ? '1' : '0'); } catch { }
     if (on) { apRender(); apProjLabel(); setTimeout(() => { const t = $('#apTa'); if (t && !panel.hidden) t.focus(); }, 60); }
   };
-  btn.onclick = () => setOpen(panel.hidden);
   document.body.classList.toggle('agent-open', !panel.hidden);
   window._agentRoute = (onCanvas) => {
-    btn.style.display = onCanvas ? '' : 'none';
     if (onCanvas) { if (desktop()) setOpen(true); } else setOpen(false);
   };
   if (desktop() && parts0Canvas(location.hash.replace(/^#/, ''))) { setOpen(true); }

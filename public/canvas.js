@@ -126,6 +126,7 @@ function renderCanvas() {
       <button class="btn ghost sm" id="cvFit" title="适应内容">⛶</button>
       <button class="btn ghost sm" id="cvZoomOut">－</button>
       <button class="btn ghost sm" id="cvZoomIn">＋</button>
+      <button class="btn ghost sm" id="chatBtn" style="margin-left:auto" title="Agent 创作助手">🤖 助手</button>
       <span class="cv-hint">双击空白加节点 · 拖右侧 ● 引用生成 · 点结果放大 · 滚轮缩放</span>
     </div>
     <div class="cv-viewport" id="cvViewport">
