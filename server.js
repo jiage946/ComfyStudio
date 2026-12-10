@@ -420,6 +420,7 @@ const FEATURES = [
     tags: ['指令编辑', '保结构', '8 步'],
     models: [{ v: 'p-h3-image_w4a8.safetensors', label: 'P-H3 w4a8' }],
     defaults: { steps: 8, cfg: 1 },
+    ratios: [['原图', 0, 0], ['1:1', 1536, 1536], ['9:16', 1104, 1968], ['16:9', 1968, 1104], ['3:4', 1248, 1664], ['4:3', 1664, 1248]],
     inputs: { image: 1 },
     inputLabels: ['要编辑的图片'],
     promptPlaceholder: '例如：把她的衣服换成红色旗袍，保持人物姿态和背景不变',
@@ -431,6 +432,7 @@ const FEATURES = [
     tags: ['指令编辑', '6 步极速', '高保真'],
     models: [{ v: 'minimax_h3_image_pruned_int8_convrot.safetensors', label: 'H3 Image int8' }],
     defaults: { steps: 6, cfg: 1 },
+    ratios: [['原图', 0, 0], ['1:1', 1536, 1536], ['9:16', 1104, 1968], ['16:9', 1968, 1104], ['3:4', 1248, 1664], ['4:3', 1664, 1248]],
     inputs: { image: 1 },
     inputLabels: ['要编辑的图片'],
     promptPlaceholder: '例如：把背景换成雪山湖泊，保持人物不变',
@@ -443,6 +445,7 @@ const FEATURES = [
     models: [{ v: 'qwen_image_edit_2509_fp8_e4m3fn.safetensors', label: 'Qwen-Image-Edit 2509' }],
     quickLora: 'Qwen-Image-Edit-2509-Lightning-4steps-V1.0-bf16.safetensors',
     defaults: { steps: 20, cfg: 2.5, sampler: 'euler', scheduler: 'simple', negative: '' },
+    ratios: [['原图', 0, 0], ['1:1', 1024, 1024], ['9:16', 736, 1312], ['16:9', 1312, 736], ['3:4', 832, 1248], ['4:3', 1248, 832]],
     inputs: { image: 3 },
     inputLabels: ['主图（编辑对象）', '参考图 2（可选）', '参考图 3（可选）'],
     optionalImages: true,
@@ -740,7 +743,9 @@ const BUILD = {
     let cond = { clip: ['3', 0], prompt: p.prompt || '', width: p.w || 1536, height: p.h || 1536 };
     if (up && up.image) {
       nodes['5'] = { class_type: 'LoadImage', inputs: { image: up.image } };
-      cond = { clip: ['3', 0], vae: ['4', 0], 'images.image_1': ['5', 0], prompt: 'Edit <Picture 1>. ' + (p.prompt || ''), width: 0, height: 0 };
+      let imgRef = ['5', 0];
+      if (p.w > 0 && p.h > 0) { nodes['14'] = { class_type: 'ImageResizeKJv2', inputs: { image: ['5', 0], width: p.w, height: p.h, upscale_method: 'lanczos', keep_proportion: 'crop', pad_color: '0, 0, 0', crop_position: 'center', divisible_by: 16, device: 'cpu' } }; imgRef = ['14', 0]; }
+      cond = { clip: ['3', 0], vae: ['4', 0], 'images.image_1': imgRef, prompt: 'Edit <Picture 1>. ' + (p.prompt || ''), width: 0, height: 0 };
     }
     nodes['6'] = { class_type: 'PH3ImageConditioning', inputs: cond };
     nodes['7'] = { class_type: 'BasicGuider', inputs: { model: ['2', 0], conditioning: ['6', 0] } };
@@ -780,7 +785,8 @@ const BUILD = {
       '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen3vl_32b_minimax_h3_int8_convrot.safetensors', type: 'minimax', device: 'default' } },
       '3': { class_type: 'VAELoader', inputs: { vae_name: 'minimax_h3_image_vae_fp16.safetensors' } },
       '4': { class_type: 'LoadImage', inputs: { image: up.image } },
-      '8': { class_type: 'MiniMaxH3ImageConditioning', inputs: { clip: ['2', 0], vae: ['3', 0], prompt: p.prompt || '', width: 0, height: 0, 'images.image_1': ['4', 0] } },
+      '8': { class_type: 'MiniMaxH3ImageConditioning', inputs: { clip: ['2', 0], vae: ['3', 0], prompt: p.prompt || '', width: 0, height: 0, 'images.image_1': p.w > 0 && p.h > 0 ? ['13', 0] : ['4', 0] } },
+      ...(p.w > 0 && p.h > 0 ? { '13': { class_type: 'ImageResizeKJv2', inputs: { image: ['4', 0], width: p.w, height: p.h, upscale_method: 'lanczos', keep_proportion: 'crop', pad_color: '0, 0, 0', crop_position: 'center', divisible_by: 16, device: 'cpu' } } } : {}),
       '9': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['8', 0] } },
       '10': { class_type: 'KSampler', inputs: { ...seedIn(p), steps: 6, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise: 1, model: ['1', 0], positive: ['8', 0], negative: ['9', 0], latent_image: ['8', 1] } },
       '11': { class_type: 'VAEDecode', inputs: { samples: ['10', 0], vae: ['3', 0] } },
@@ -917,7 +923,7 @@ const BUILD = {
   /* Qwen-Image-Edit 2509：指令编辑（支持 2-3 图参考） */
   qwenEdit(f, p, up) {
     if (!up.image) throw httpErr(400, '请先上传一张图片');
-    const refInputs = { clip: ['2', 0], prompt: p.prompt || '', vae: ['3', 0], image1: ['4', 0] };
+    const refInputs = { clip: ['2', 0], prompt: p.prompt || '', vae: ['3', 0], image1: p.w > 0 && p.h > 0 ? ['16', 0] : ['4', 0] };
     const nodes = {
       '1': { class_type: 'UNETLoader', inputs: { unet_name: f.models[0].v, weight_dtype: 'default' } },
       '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'Qwen/qwen_2.5_vl_7b_fp8_scaled.safetensors', type: 'qwen_image', device: 'default' } },
@@ -928,7 +934,8 @@ const BUILD = {
     if (up.image3) { nodes['15'] = { class_type: 'LoadImage', inputs: { image: up.image3 } }; refInputs.image3 = ['15', 0]; }
     nodes['5'] = { class_type: 'TextEncodeQwenImageEditPlus', inputs: refInputs };
     nodes['6'] = { class_type: 'TextEncodeQwenImageEditPlus', inputs: { clip: ['2', 0], prompt: p.negative || '' } };
-    nodes['7'] = { class_type: 'VAEEncode', inputs: { pixels: ['4', 0], vae: ['3', 0] } };
+    if (p.w > 0 && p.h > 0) nodes['16'] = { class_type: 'ImageResizeKJv2', inputs: { image: ['4', 0], width: p.w, height: p.h, upscale_method: 'lanczos', keep_proportion: 'crop', pad_color: '0, 0, 0', crop_position: 'center', divisible_by: 16, device: 'cpu' } };
+    nodes['7'] = { class_type: 'VAEEncode', inputs: { pixels: p.w > 0 && p.h > 0 ? ['16', 0] : ['4', 0], vae: ['3', 0] } };
     nodes['8'] = { class_type: 'ModelSamplingAuraFlow', inputs: { model: ['1', 0], shift: 3 } };
     let modelRef = ['8', 0];
     if (p.quick) { // Lightning 4 步加速 LoRA

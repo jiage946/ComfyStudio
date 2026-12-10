@@ -329,7 +329,7 @@ function renderStudio() {
 
         ${f.ratios ? `
         <div class="field"><label>画面比例${f.mp ? ' · 分辨率按官方百万像素档位' : ''}</label><div class="ratio-grid" id="ratioGrid">
-          ${f.ratios.map(([label, w, h]) => `<button class="ratio-btn ${f.mp ? (Math.abs(F.w * h - F.h * w) < F.h * h * 0.03 ? 'on' : '') : (w === F.w && h === F.h ? 'on' : '')}" data-w="${w}" data-h="${h}">${label}${f.mp ? '' : `<small>${w}×${h}</small>`}</button>`).join('')}
+          ${f.ratios.map(([label, w, h]) => `<button class="ratio-btn ${f.mp ? (Math.abs(F.w * h - F.h * w) < F.h * h * 0.03 ? 'on' : '') : (w === F.w && h === F.h ? 'on' : '')}" data-w="${w}" data-h="${h}">${label}${f.mp ? '' : `<small>${w ? `${w}×${h}` : '跟随原图'}</small>`}</button>`).join('')}
         </div>
         ${f.mp ? `
         <label style="margin-top:10px">分辨率（百万像素）<span class="val" id="mpSizeVal">${F.w}×${F.h}</span></label>
