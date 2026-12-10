@@ -244,7 +244,7 @@ function renderStudio() {
         }).join('')}
 
         ${showPrompt ? `
-        <div class="field"><label>${f.kind === 'svd' ? '提示词（SVD 不读文本，可留空）' : esc(f.promptLabel || '提示词')}</label>
+        <div class="field"><label>${f.kind === 'svd' ? '提示词（SVD 不读文本，可留空）' : esc(f.promptLabel || '提示词')} <button class="opt-mini" id="promptOpt" title="用 AI 优化提示词（中英可选）">✨ 优化</button></label>
           <textarea id="prompt" placeholder="${esc(f.promptPlaceholder || '用文字描述你想生成的画面，中英文皆可…')}">${esc(F.prompt)}</textarea>
         </div>` : ''}
 
@@ -603,6 +603,7 @@ function wireForm(f) {
 
   $('#backHome').onclick = () => location.hash = '/';
   on('prompt', 'input', e => set('prompt', e.target.value));
+  { const po = $('#promptOpt'); if (po) po.onclick = () => openPromptOptimize(() => $('#prompt').value, (t) => { const ta = $('#prompt'); ta.value = t; ta.dispatchEvent(new Event('input', { bubbles: true })); }); }
   on('negative', 'input', e => set('negative', e.target.value));
   on('model', 'change', e => set('model', e.target.value));
   on('frames', 'change', e => set('frames', +e.target.value));
@@ -1836,6 +1837,36 @@ function apApplyText(t) {
   if (ta) { ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + t; ta.dispatchEvent(new Event('input', { bubbles: true })); return toast('已加入提示词 ✍️', 'ok'); }
   toast('当前页面没有提示词输入框', 'err');
 }
+function openPromptOptimize(getText, setText) {
+  const srcT = (getText() || '').trim();
+  if (!srcT) return toast('先写一点提示词，再点优化', 'err');
+  let lang = 'en';
+  const ov = document.createElement('div');
+  ov.className = 'opt-overlay';
+  ov.innerHTML = `<div class="opt-modal">
+    <div class="opt-head"><b>✨ 提示词优化</b><button class="opt-x" title="关闭">✕</button></div>
+    <div class="opt-src">${esc(srcT.slice(0, 600))}</div>
+    <div class="opt-langs"><button class="chip on" data-l="en">英文版</button><button class="chip" data-l="zh">中文版</button></div>
+    <textarea class="opt-out" rows="7" placeholder="点击「生成优化」，AI 会给出增强版提示词，可再手动修改"></textarea>
+    <div class="opt-btns"><button class="btn ghost sm opt-run">🪄 生成优化</button><span style="flex:1"></span><button class="btn primary sm opt-use" disabled>使用这个</button></div>
+  </div>`;
+  document.body.appendChild(ov);
+  const close = () => ov.remove();
+  $('.opt-x', ov).onclick = close;
+  ov.onclick = (e) => { if (e.target === ov) close(); };
+  $$('.opt-langs .chip', ov).forEach(b => b.onclick = () => { lang = b.dataset.l; $$('.opt-langs .chip', ov).forEach(x => x.classList.toggle('on', x === b)); });
+  const out = $('.opt-out', ov), runBtn = $('.opt-run', ov), useBtn = $('.opt-use', ov);
+  runBtn.onclick = async () => {
+    runBtn.disabled = true; runBtn.textContent = '⏳ 优化中…';
+    try {
+      const r = await api('/api/optimize', { method: 'POST', body: JSON.stringify({ prompt: srcT, lang }) });
+      if (r.ok) { out.value = r.text; useBtn.disabled = false; }
+      else toast(r.error || '优化失败', 'err');
+    } catch (e) { toast('优化失败：' + e.message, 'err'); }
+    runBtn.disabled = false; runBtn.textContent = '🪄 生成优化';
+  };
+  useBtn.onclick = () => { if (out.value.trim()) { setText(out.value.trim()); toast('已替换提示词 ✨', 'ok'); } close(); };
+}
 async function apSend() {
   const ta = $('#apTa'); if (!ta || apBusy) return;
   const t = (ta.value || '').trim();
@@ -1909,6 +1940,7 @@ function wireAgentPanel() {
     apRenderPrev();
   };
   $('#apSkill').onclick = () => apOpenMenu('');
+  $('#apOpt').onclick = () => openPromptOptimize(() => $('#apTa').value, (t) => { const ta = $('#apTa'); ta.value = t; ta.focus(); });
   $('#apPersona').onclick = async () => {
     const box = $('#apPersonaBox');
     box.hidden = !box.hidden;

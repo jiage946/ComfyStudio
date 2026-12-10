@@ -2275,6 +2275,26 @@ const server = http.createServer(async (req, res) => {
         pos,
       });
     }
+    if (p === '/api/optimize' && req.method === 'POST') {
+      const body = await readBody(req);
+      const input = String(body?.prompt || '').trim();
+      if (!input) return send(res, 400, { ok: false, error: '请先输入要优化的提示词' });
+      const ap2 = activeAgent(); if (!ap2) return send(res, 200, { ok: false, error: '未配置对话模型（设置里填 Strata）' });
+      const zh = body?.lang === 'zh';
+      const sysT = zh
+        ? '你是 AI 绘图提示词工程师。把用户的描述改写优化成高质量中文绘图提示词：保留全部意图与专有名词，补充主体细节、风格、材质、光线、构图与画质描述，写成一段连贯可直接使用的提示词。只输出提示词本身，不要任何解释或引号。'
+        : "You are an AI image-prompt engineer. Rewrite the user's description into a high-quality English image-generation prompt: keep every intent and proper noun, enrich subject details, art style, medium, lighting, composition and quality tags; 80-160 words, a natural opening sentence followed by comma-separated phrases. Output ONLY the prompt text, no explanations, no quotes.";
+      try {
+        const base2 = normBase(ap2.url);
+        const r2 = await req2(`${base2}/v1/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(ap2.key ? { Authorization: 'Bearer ' + ap2.key } : {}) }, body: JSON.stringify({ model: ap2.model || 'auto', messages: [{ role: 'system', content: sysT }, { role: 'user', content: input.slice(0, 2000) }], max_tokens: 1400, temperature: 0.7, chat_template_kwargs: { thinking: false } }) }, 90000);
+        const msg2 = r2.json && r2.json.choices && r2.json.choices[0] && r2.json.choices[0].message;
+        let out2 = msg2 && String(msg2.content || '').trim();
+        if (r2.status !== 200 || !out2) return send(res, 200, { ok: false, error: '模型无响应，请重试一次' });
+        out2 = out2.replace(/^["'`\s]+|["'`\s]+$/g, '').slice(0, 4000);
+        if (out2.length < 40) return send(res, 200, { ok: false, error: '模型输出过短，请重试一次' });
+        return send(res, 200, { ok: true, text: out2 });
+      } catch { return send(res, 200, { ok: false, error: '优化请求失败' }); }
+    }
     if (p === '/api/autocheck' && req.method === 'POST') {
       const body = await readBody(req);
       if (CLI_AGENT.on) return send(res, 200, { ok: false, skip: 'CLI 模式' });
