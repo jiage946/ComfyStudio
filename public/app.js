@@ -1687,7 +1687,19 @@ async function apBuildCanvas(spec) {
     toast('🏃 开始自动运行…', 'ok');
     for (const id of order) { const n = cvNode(id); if (n && CV.alive && n.status !== 'done') { try { await cvRun(n); } catch { } } }
     toast('自动运行完成 ✓', 'ok');
+    try {
+      const doneImgs = order.filter(id => { const n = cvNode(id); return n && n.status === 'done' && (n.out || []).some(o => o.kind === 'image'); });
+      if (doneImgs.length && Date.now() - (window._lastAutoReview || 0) > 90000) {
+        window._lastAutoReview = Date.now();
+        setTimeout(() => apAutoAsk(`【系统自动·质检】画布刚自动运行完成，出图节点：${doneImgs.join('、')}。请用 look 查看这些节点的图片，检查明显问题（肢体/手部崩坏、文字乱码、构图与提示词不符、角色不一致），有问题就直接修正参数并重跑该节点（只做一轮修复），然后用一两句话说明结论；没问题就一句话确认。`), 1500);
+      }
+    } catch { }
   }
+}
+function apAutoAsk(text) {
+  const ta = $('#apTa'); if (!ta) return;
+  if (apBusy) { if (!(text._tries > 2)) setTimeout(() => apAutoAsk(text), 8000); return; }
+  ta.value = text; $('#apSend').click();
 }
 function apWfHtml(raw) {
   const re = /```wf\s*\n?([\s\S]*?)```/g;
