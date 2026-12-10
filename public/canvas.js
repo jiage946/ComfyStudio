@@ -209,6 +209,7 @@ function cvComposerHtml(n) {
     <div class="cv-cp-bar">
       ${f.models && f.models.length > 1 ? `<select class="cv-cp-model" data-k="model">${f.models.map(m => `<option value="${esc(m.v)}" ${m.v === cvParam(n, 'model') ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select>` : ''}
       ${f.kind === 'compare' ? `<span class="cv-cmp-hint">⇄ 连两张图即可对比 · ⛶ 全屏放大</span>` : `
+      ${promptTa && !pl ? `<button class="cv-cp-opt" title="用 AI 优化提示词（中英可选）">✨</button>` : ''}
       <button class="cv-cp-cfg">⚙️ ${esc(cvSummary(n))}</button>
       ${n.status === 'run' ? `<button class="cv-cp-stop" title="停止">⏹</button>` : `<button class="cv-cp-run" title="运行">↑</button>`}`}
     </div>
@@ -586,6 +587,7 @@ function cvRenderDock() {
   el.innerHTML = `<div class="cv-dock-head"><b>${f.icon || '🧩'} ${esc(f.title)}</b><button id="cvDockX" title="收起">✕</button></div>${cvComposerHtml(n)}`;
   $('#cvDockX').onclick = () => cvSelect(null);
   el.querySelector('.cv-cp-run')?.addEventListener('click', () => cvRun(n));
+  el.querySelector('.cv-cp-opt')?.addEventListener('click', () => openPromptOptimize(() => cvParam(n, 'prompt') || '', (t) => { n.params.prompt = t; cvSave(); cvRenderDock(); }));
   el.querySelector('.cv-cp-stop')?.addEventListener('click', () => cvStop(n));
   el.querySelector('.cv-cp-cfg')?.addEventListener('click', () => cvSettings(cvSettingsToggle(n)));
   el.querySelector('.cv-cp-ta')?.addEventListener('change', (e) => { n.params.prompt = e.target.value; cvSave(); });
