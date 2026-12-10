@@ -1851,19 +1851,19 @@ async function apSend() {
 function wireAgentPanel() {
   const panel = $('#agentPanel'), btn = $('#chatBtn');
   if (!panel || !btn) return;
+  const desktop = () => matchMedia('(min-width: 901px)').matches;
   const setOpen = (on) => {
     panel.hidden = !on;
     document.body.classList.toggle('agent-open', on);
     try { localStorage.setItem('studioAgentOpen', on ? '1' : '0'); } catch { }
-    if (on) { apRender(); setTimeout(() => { const t = $('#apTa'); if (t && !panel.hidden) t.focus(); }, 60); }
+    if (on) { apRender(); apProjLabel(); setTimeout(() => { const t = $('#apTa'); if (t && !panel.hidden) t.focus(); }, 60); }
   };
   btn.onclick = () => setOpen(panel.hidden);
-  const desktop = () => matchMedia('(min-width: 901px)').matches;
   window._agentRoute = (onCanvas) => {
     btn.style.display = onCanvas ? '' : 'none';
     if (onCanvas) { if (desktop()) setOpen(true); } else setOpen(false);
   };
-  if (desktop() && location.hash.replace(/^#/, '').startsWith('canvas')) { panel.hidden = false; setTimeout(() => { apRender(); apProjLabel(); }, 100); }
+  if (desktop() && location.hash.replace(/^#/, '').startsWith('canvas')) { setOpen(true); }
   $('#apX').onclick = () => { if (desktop()) return; setOpen(false); };
   $('#apClear').onclick = () => { apMsgs = []; apSave(); apRender(); };
   $('#apSend').onclick = apSend;
