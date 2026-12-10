@@ -2323,8 +2323,9 @@ const server = http.createServer(async (req, res) => {
       const ctx = String(body?.context || '').slice(0, 800);
       parts.unshift({ type: 'text', text: `你是图片质检员。用户需求：${ctx || '按提示词出图'}。检查所附生成图片：①人物/手部等结构崩坏 ②文字乱码错字 ③内容与需求不符。只输出一个 JSON（不要代码块、不要其他文字）：没问题输出 {"ok":true}；有问题输出 {"ok":false,"issue":"一句话问题","fix":"修改后的完整绘图提示词"}` });
       const base2 = normBase(ap2.url);
-      const r2 = await req2(`${base2}/v1/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(ap2.key ? { Authorization: 'Bearer ' + ap2.key } : {}) }, body: JSON.stringify({ model: ap2.model || 'auto', messages: [{ role: 'user', content: parts }], max_tokens: 600, temperature: 0.2 }) }, 120000);
-      const out2 = r2.json && r2.json.choices && r2.json.choices[0] && r2.json.choices[0].message && r2.json.choices[0].message.content;
+      const r2 = await req2(`${base2}/v1/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(ap2.key ? { Authorization: 'Bearer ' + ap2.key } : {}) }, body: JSON.stringify({ model: ap2.model || 'auto', messages: [{ role: 'user', content: parts }], max_tokens: 1500, temperature: 0.2, chat_template_kwargs: { thinking: false } }) }, 120000);
+      const msgA = r2.json && r2.json.choices && r2.json.choices[0] && r2.json.choices[0].message;
+      const out2 = msgA && (String(msgA.content || '').trim() || String(msgA.reasoning_content || '').trim());
       if (r2.status !== 200 || !out2) return send(res, 200, { ok: false, skip: '模型无响应' });
       try {
         const j = JSON.parse(String(out2).match(/\{[\s\S]*\}/)[0]);
