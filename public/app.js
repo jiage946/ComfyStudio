@@ -1710,14 +1710,6 @@ async function apBuildCanvas(spec) {
     for (const id of order) { const n = cvNode(id); if (n && CV.alive && n.status !== 'done') { try { await cvRun(n); } catch { } } }
     for (const id of updatedIds) { const n = cvNode(id); if (n && CV.alive) { try { await cvRun(n); } catch { } } }
     toast('自动运行完成 ✓', 'ok');
-    try {
-      const doneImgs = [...order, ...updatedIds].filter(id => { const n = cvNode(id); return n && n.status === 'done' && (n.out || []).some(o => o.kind === 'image'); });
-      if (doneImgs.length && Date.now() - (window._lastAutoReview || 0) > 90000) {
-        window._lastAutoReview = Date.now();
-        const ctx = (apMsgs.filter(m => m.role === 'user' && !String(m.content).startsWith('【系统')).pop() || {}).content || '';
-        apAutoCheck(doneImgs, ctx);
-      }
-    } catch { }
   }
 }
 function apSysNote(text, upd) {
