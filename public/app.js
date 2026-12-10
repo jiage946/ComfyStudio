@@ -1642,7 +1642,8 @@ async function apBuildCanvas(spec) {
     return p;
   };
   const ups = (Array.isArray(spec.nodes) ? spec.nodes : []).filter(d => d && d.id && !d.feat && cvNode(String(d.id)) && ((d.params && typeof d.params === 'object') || typeof d.name === 'string'));
-  ups.forEach(d => { const n = cvNode(String(d.id)); if (d.params && typeof d.params === 'object') n.params = { ...(n.params || {}), ...cvRatioParams(n.feat, d.params) }; if (typeof d.name === 'string') n.name = String(d.name).trim().slice(0, 24); });
+  const updatedIds = [];
+  ups.forEach(d => { const n = cvNode(String(d.id)); if (d.params && typeof d.params === 'object') { n.params = { ...(n.params || {}), ...cvRatioParams(n.feat, d.params) }; updatedIds.push(String(d.id)); } if (typeof d.name === 'string') n.name = String(d.name).trim().slice(0, 24); });
   const renames = [];
   (Array.isArray(spec.nodes) ? spec.nodes : []).forEach(d => {
     if (!d || typeof d !== 'object' || d.id || d.feat) return;
@@ -1704,9 +1705,10 @@ async function apBuildCanvas(spec) {
     await new Promise(r => setTimeout(r, 1200));
     toast('🏃 开始自动运行…', 'ok');
     for (const id of order) { const n = cvNode(id); if (n && CV.alive && n.status !== 'done') { try { await cvRun(n); } catch { } } }
+    for (const id of updatedIds) { const n = cvNode(id); if (n && CV.alive) { try { await cvRun(n); } catch { } } }
     toast('自动运行完成 ✓', 'ok');
     try {
-      const doneImgs = order.filter(id => { const n = cvNode(id); return n && n.status === 'done' && (n.out || []).some(o => o.kind === 'image'); });
+      const doneImgs = [...order, ...updatedIds].filter(id => { const n = cvNode(id); return n && n.status === 'done' && (n.out || []).some(o => o.kind === 'image'); });
       if (doneImgs.length && Date.now() - (window._lastAutoReview || 0) > 90000) {
         window._lastAutoReview = Date.now();
         const ctx = (apMsgs.filter(m => m.role === 'user' && !String(m.content).startsWith('【系统')).pop() || {}).content || '';
