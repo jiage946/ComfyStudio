@@ -1514,7 +1514,7 @@ const AP_STORE = 'studioAgentChat';
 const apProjId = () => { try { return localStorage.getItem('cvProjId') || ''; } catch { return ''; } };
 const apKey = () => 'apHist:' + (apProjId() || 'default');
 let apMsgs = [];
-function apLoad() { try { apMsgs = JSON.parse(localStorage.getItem(apKey()) || '[]').filter(m => m && typeof m.content === 'string' && (m.role === 'user' || m.role === 'assistant')).slice(-60); } catch { apMsgs = []; } }
+function apLoad() { try { apMsgs = JSON.parse(localStorage.getItem(apKey()) || '[]').filter(m => m && typeof m.content === 'string' && (m.role === 'user' || m.role === 'assistant' || m.role === 'sys')).slice(-60); } catch { apMsgs = []; } }
 let apBusy = false;
 const apSave = () => { try { localStorage.setItem(apKey(), JSON.stringify(apMsgs.slice(-60))); } catch { } };
 function apProjLabel() {
@@ -1691,15 +1691,38 @@ async function apBuildCanvas(spec) {
       const doneImgs = order.filter(id => { const n = cvNode(id); return n && n.status === 'done' && (n.out || []).some(o => o.kind === 'image'); });
       if (doneImgs.length && Date.now() - (window._lastAutoReview || 0) > 90000) {
         window._lastAutoReview = Date.now();
-        setTimeout(() => apAutoAsk(`【系统自动·质检】画布刚自动运行完成，出图节点：${doneImgs.join('、')}。请用 look 查看这些节点的图片，检查明显问题（肢体/手部崩坏、文字乱码、构图与提示词不符、角色不一致），有问题就直接修正参数并重跑该节点（只做一轮修复），然后用一两句话说明结论；没问题就一句话确认。`), 1500);
+        const ctx = (apMsgs.filter(m => m.role === 'user' && !String(m.content).startsWith('【系统')).pop() || {}).content || '';
+        apAutoCheck(doneImgs, ctx);
       }
     } catch { }
   }
 }
-function apAutoAsk(text) {
-  const ta = $('#apTa'); if (!ta) return;
-  if (apBusy) { if (!(text._tries > 2)) setTimeout(() => apAutoAsk(text), 8000); return; }
-  ta.value = text; $('#apSend').click();
+function apSysNote(text, upd) {
+  if (upd && apMsgs.length && apMsgs[apMsgs.length - 1].role === 'sys') apMsgs[apMsgs.length - 1].content = String(text).slice(0, 300);
+  else apMsgs.push({ role: 'sys', content: String(text).slice(0, 300) });
+  apRender();
+}
+async function apAutoCheck(targets, context) {
+  apSysNote('🔍 质检：正在检查生成的图片…');
+  let r = null;
+  try {
+    const resp = await fetch('/api/autocheck' + (typeof cvProjQ === 'function' ? cvProjQ() : ''), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targets, context: String(context).slice(0, 800) }) });
+    r = await resp.json().catch(() => null);
+  } catch { }
+  if (!r) return apSysNote('🔍 质检已跳过（网络/模型繁忙）', true);
+  if (!r.ok) return apSysNote('🔍 质检已跳过' + (r.skip ? '（' + esc(r.skip) + '）' : ''), true);
+  const j = r.result || {};
+  if (j.ok) return apSysNote('🔍 质检通过：图片无明显问题 ✓', true);
+  if (j.fix && targets[0]) {
+    const n = cvNode(targets[0]);
+    if (n) {
+      n.params.prompt = j.fix; cvSave();
+      apSysNote(`🔍 质检发现：${j.issue || '图片有瑕疵'} → 已自动调整提示词并重跑`, true);
+      try { await cvRun(n); } catch { }
+      return apSysNote('🔍 重跑完成，结果已更新到节点', true);
+    }
+  }
+  apSysNote(`🔍 质检发现：${j.issue || '图片有瑕疵'}，建议调整提示词后重试`, true);
 }
 function apWfHtml(raw) {
   const re = /```wf\s*\n?([\s\S]*?)```/g;
@@ -1754,7 +1777,7 @@ function apMsgHtml(txt) {
 function apRender() {
   const box = $('#apMsgs'); if (!box) return;
   const att = (m) => (m.img ? `<img class="ap-thumb" src="${m.img}" data-nm="${esc(m.imgName || '附图')}">` : '') + ((m.files && m.files.filter(n => n !== m.imgName).length) ? `<div class="ap-att">📎 ${m.files.filter(n => n !== m.imgName).map(esc).join(' · ')}</div>` : '') + ((m.skills && m.skills.length) ? `<div class="ap-att">⚡ 已加载技能：${m.skills.map(esc).join(' · ')}</div>` : '');
-  box.innerHTML = (apMsgs.length ? apMsgs.map((m, i) => `<div class="ap-m ${m.role === 'user' ? 'me' : 'ai'}${m.meta ? ' ap-meta' : ''}">${m.meta ? '🗜 ' : ''}${att(m)}${apMsgHtml(m.content)}</div>`).join('') : '<div class="ap-empty">你好，我是内置创作助手 🎨<br>写提示词、出主意、问功能都可以<br>📎 传文件 · 输入 / 加载技能</div>')
+  box.innerHTML = (apMsgs.length ? apMsgs.map((m, i) => (m.role === 'sys' ? `<div class="ap-sysnote">${esc(m.content)}</div>` : `<div class="ap-m ${m.role === 'user' ? 'me' : 'ai'}${m.meta ? ' ap-meta' : ''}">${m.meta ? '🗜 ' : ''}${att(m)}${apMsgHtml(m.content)}</div>`)).join('') : '<div class="ap-empty">你好，我是内置创作助手 🎨<br>写提示词、出主意、问功能都可以<br>📎 传文件 · 输入 / 加载技能</div>')
     + (apBusy ? '<div class="ap-m ai ap-typing">思考中…</div>' : '');
   box.scrollTop = box.scrollHeight;
   requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
@@ -1810,7 +1833,7 @@ async function apSend() {
   ta.value = '';
   apBusy = true; apRender();
   try {
-    const r = await api('/api/chat', { method: 'POST', body: JSON.stringify({ canvasId: (typeof cvProjQ === 'function' && localStorage.getItem('cvProjId')) || undefined, zips: zipAt.length ? zipAt : undefined, messages: apMsgs.filter(m => !m.error).map(m => ({ role: m.role, content: m.send || m.content, img: m.img || undefined, skillIds: m.skillIds || undefined })).slice(-40) }) });
+    const r = await api('/api/chat', { method: 'POST', body: JSON.stringify({ canvasId: (typeof cvProjQ === 'function' && localStorage.getItem('cvProjId')) || undefined, zips: zipAt.length ? zipAt : undefined, messages: apMsgs.filter(m => !m.error && m.role !== 'sys').map(m => ({ role: m.role, content: m.send || m.content, img: m.img || undefined, skillIds: m.skillIds || undefined })).slice(-40) }) });
     if (r.ok && r.text) {
       const wfRe = /```wf\s*\n?([\s\S]*?)```/g; let wm; while ((wm = wfRe.exec(r.text))) { try { const j = JSON.parse(wm[1]); if (j && j.cat && j.feat) apSaveWfPref(j); } catch { } }
       const skRe = /```skill\s*\n?([\s\S]*?)```/g; let sm; while ((sm = skRe.exec(r.text))) { try { const j = JSON.parse(sm[1]); if (j && j.name) api('/api/skills', { method: 'POST', body: JSON.stringify({ name: String(j.name).slice(0, 40), desc: String(j.desc || ''), content: String(j.content || '') }) }).catch(() => { }); } catch { } }

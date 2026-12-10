@@ -2273,6 +2273,38 @@ const server = http.createServer(async (req, res) => {
         pos,
       });
     }
+    if (p === '/api/autocheck' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (CLI_AGENT.on) return send(res, 200, { ok: false, skip: 'CLI 模式' });
+      const ap2 = activeAgent(); if (!ap2) return send(res, 200, { ok: false, skip: '未配置模型' });
+      const proj2 = loadProjects().projects.find(x => x.id === String(body?.canvasId || '')) || curProject();
+      let cvs2 = null; try { cvs2 = loadCanvas(proj2.id); } catch { }
+      const parts = [];
+      for (const tid of (Array.isArray(body?.targets) ? body.targets : []).slice(0, 3)) {
+        const nd = ((cvs2 && cvs2.nodes) || []).find(x => x.id === String(tid));
+        const rr = nd && (nd.out || []).find(o => o.kind === 'image' && typeof o.name === 'string');
+        if (!rr) continue;
+        try {
+          const qs = new URLSearchParams({ filename: rr.name, subfolder: rr.subfolder || '', type: 'output' });
+          const up = await fetch(`${COMFY}/view?${qs}`, { signal: AbortSignal.timeout(30000) });
+          if (!up.ok) continue;
+          const buf = Buffer.from(await up.arrayBuffer());
+          if (!buf.length || buf.length > 4.5 * 1024 * 1024) continue;
+          parts.push({ type: 'image_url', image_url: { url: `data:${up.headers.get('content-type') || 'image/png'};base64,${buf.toString('base64')}` } });
+        } catch { }
+      }
+      if (!parts.length) return send(res, 200, { ok: false, skip: '无图片' });
+      const ctx = String(body?.context || '').slice(0, 800);
+      parts.unshift({ type: 'text', text: `你是图片质检员。用户需求：${ctx || '按提示词出图'}。检查所附生成图片：①人物/手部等结构崩坏 ②文字乱码错字 ③内容与需求不符。只输出一个 JSON（不要代码块、不要其他文字）：没问题输出 {"ok":true}；有问题输出 {"ok":false,"issue":"一句话问题","fix":"修改后的完整绘图提示词"}` });
+      const base2 = normBase(ap2.url);
+      const r2 = await req2(`${base2}/v1/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(ap2.key ? { Authorization: 'Bearer ' + ap2.key } : {}) }, body: JSON.stringify({ model: ap2.model || 'auto', messages: [{ role: 'user', content: parts }], max_tokens: 600, temperature: 0.2 }) }, 120000);
+      const out2 = r2.json && r2.json.choices && r2.json.choices[0] && r2.json.choices[0].message && r2.json.choices[0].message.content;
+      if (r2.status !== 200 || !out2) return send(res, 200, { ok: false, skip: '模型无响应' });
+      try {
+        const j = JSON.parse(String(out2).match(/\{[\s\S]*\}/)[0]);
+        return send(res, 200, { ok: true, result: { ok: !!j.ok, issue: String(j.issue || '').slice(0, 200), fix: String(j.fix || '').slice(0, 2000) } });
+      } catch { return send(res, 200, { ok: false, skip: '解析失败' }); }
+    }
     if (p === '/api/cliagent' && req.method === 'GET') {
       const avail = {};
       for (const k of ['claude', 'codex', 'dsh']) { try { const sp = cliSpec(k); const r = cp.spawnSync(sp.cmd, sp.args0.concat(['--version']), { timeout: 15000, stdio: 'ignore' }); avail[k] = !r.error && r.status === 0; } catch { avail[k] = false; } }
