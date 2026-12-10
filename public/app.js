@@ -1727,6 +1727,7 @@ function apWfAskHtml(raw) {
   return out;
 }
 function apMsgHtml(txt) {
+  txt = String(txt).replace(/```look\s*\n?[\s\S]*?```/g, '');
   const parts = String(txt).split(/```skill\s*\n?([\s\S]*?)```/g);
   let html = '';
   for (let i = 0; i < parts.length; i++) {

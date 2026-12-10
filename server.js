@@ -1936,6 +1936,9 @@ const server = http.createServer(async (req, res) => {
         if (dd.length) parts.push('默认:' + dd.join(','));
         return parts.join('｜');
       }).join('\n');
+      const lookHist = history.slice(0, 10);
+      if (!CLI_AGENT.on) sys += '\n\n【看图】你能"看见"工坊已生成的图片：当用户想让你看/检查/点评/对比某个生成结果（如「看看刚生成的」「这张怎么样」「第三张手崩没崩」），不要凭空猜——先只输出一个代码块：\n\u0060\u0060\u0060look\n{"target":"..."}\n\u0060\u0060\u0060\ntarget 用下方「最近结果」的序号、条目 id、画布节点 id（如 n3）、或 last（最近一张图）；系统会把真实图片交给你，你再基于图片给出最终回答（那时不要再输出 look 块）。可一次 look 多个：输出多个 look 块即可。视频/音频暂不能查看。';
+      if (lookHist.length && !CLI_AGENT.on) sys += '\n最近结果（序号从 0 开始）：\n' + lookHist.map((e, i) => { const rs = (e.results || []).filter(r => r.kind === 'image'); return `${i}. ${e.featureTitle}［${e.status}］${rs.length ? '含 ' + rs.length + ' 张图' : ''} id=${String(e.id).slice(0, 8)}`; }).join('\n');
       const chatProj = loadProjects().projects.find(x => x.id === String(body?.canvasId || '')) || curProject();
       sys += '\n\n【画布操作】你的核心定位：用户和你聊天，你把 TA 的需求通过画布实现出来。当用户表达任何创作/生成需求（要图、海报、立绘、视频、音乐、配音、3D、放大修图、去背景、写提示词、写资料文案等），优先直接给出画布方案把需求做出来，而不是只回一段文字提示词；需要产出实际内容时加 "autoRun":true 自动运行出结果。只有闲聊、咨询、答疑才用纯文字回复。输出方案时：'
         + '输出一个 ```canvas 代码块，内容为 JSON：{"nodes":[{"id":"a","feat":"_agent_text"},{"id":"b","feat":"sdxl-real"}],"links":[{"from":"a","to":"b"}]}。id 是块内自定义短引用；feat 必须从下面的可用节点 id 中选；links 表示数据流上游→下游（文本输出自动接对方的提示词端口、图片输出自动接图像端口，也可显式加 "slot":"prompt|image|video|audio"）。节点可加 "params":{"prompt":"…"} 预填提示词或对 Agent 文本节点的指令；Agent 文本节点也可直接用 "content":"…" 放入成品文字（视为已完成，不再运行）。用 "groups":[{"label":"萌萌","members":["a","b"]}] 把成员节点框进带标题的灰色分组框（同名分组自动并入）。为某个主题（如一个IP、一个衣柜）创建一组相关节点时，默认用该主题名建分组把它们框起来。如果只是想放一段文案配一张图，可以不连线，把绘图提示词直接写进绘图节点的 params.prompt。铁律：你自己就能写好所有内容——新建的生图/视频/音乐/配音等生成节点一律【不要】用 links 接文本类节点的上游，必须把你写好的完整最终提示词直接写进它的 "params.prompt"（把角色资料、风格、构图全部融进去，是成品提示词不是指令）；角色资料、文案等成品直接写进 Agent 文本节点的 "content"。文本节点→生成节点的连线禁止使用（上游文本经常不是可直接出图的提示词）。links 只用于：图片/视频/音频等媒体数据的真实流转（如 上传图→编辑节点、生成图→放大节点），或用户明确说要保留一条可反复重生成的流水线。'
@@ -1998,7 +2001,7 @@ const server = http.createServer(async (req, res) => {
           const transcript = msgs.map(m => (m.role === 'user' ? '用户：' : '助手：') + String(m.content).slice(0, 1500)).slice(-12).join('\n\n');
           const cliPrompt = '【对话记录】\n' + transcript + '\n\n请直接回复用户的最后一条消息（用对话语言；如需要仍可输出 canvas / wf / skill 代码块，界面会自动渲染执行）。';
           const outp = await runCli(CLI_AGENT.which || 'claude', cliPrompt, sys);
-          if (outp && outp.text) return send(res, 200, { ok: true, text: outp.text });
+          if (outp && outp.text) return send(res, 200, { ok: true, text: outp.text.replace(/\u0060\u0060\u0060look[\s\S]*?\u0060\u0060\u0060/g, '').trim() });
           return send(res, 200, { ok: false, error: 'CLI ' + ((outp && outp.error) || '调用失败') });
         }
         const apiMsgs = ctxMsgs.map(m => {
@@ -2013,7 +2016,55 @@ const server = http.createServer(async (req, res) => {
         }, 300000);
         const out = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content;
         if (r.status !== 200 || !out) return send(res, 200, { ok: false, error: `大模型调用失败（${r.status}${r.json && r.json.error && r.json.error.message ? '：' + r.json.error.message : ''}）` });
-        return send(res, 200, { ok: true, text: String(out).trim(), compacted: !!summary, summary });
+        let text = String(out).trim();
+        const lookResolve = (target) => {
+          const t0 = String(target || '').trim().toLowerCase();
+          if (!t0) return null;
+          const hist = history.slice(0, 30);
+          const pickImg = (e) => { for (const r of (e.results || [])) if (r.kind === 'image' && typeof r.name === 'string') return r; return null; };
+          if (t0 === 'last' || t0 === '最近') { for (const e of hist) { const r = pickImg(e); if (r) return r; } return null; }
+          if (/^n\d+$/.test(t0)) { try { const cvs = loadCanvas(chatProj.id); const n = ((cvs && cvs.nodes) || []).find(x => x.id === t0); for (const r of ((n && n.out) || [])) if (r.kind === 'image' && typeof r.name === 'string') return r; } catch { } return null; }
+          const idx = parseInt(t0, 10);
+          if (!isNaN(idx) && hist[idx]) return pickImg(hist[idx]);
+          for (const e of hist) { if (String(e.id).toLowerCase().startsWith(t0) || String(e.featureTitle || '').toLowerCase().includes(t0) || (e.results || []).some(y => String(y.name).toLowerCase().includes(t0))) { const r = pickImg(e); if (r) return r; } }
+          return null;
+        };
+        const fetchImg = async (rr) => {
+          try {
+            const qs = new URLSearchParams({ filename: rr.name, subfolder: rr.subfolder || '', type: 'output' });
+            const up = await fetch(`${COMFY}/view?${qs}`, { signal: AbortSignal.timeout(30000) });
+            if (!up.ok) return null;
+            const buf = Buffer.from(await up.arrayBuffer());
+            if (!buf.length || buf.length > 4.5 * 1024 * 1024) return null;
+            return `data:${up.headers.get('content-type') || 'image/png'};base64,${buf.toString('base64')}`;
+          } catch { return null; }
+        };
+        if (!CLI_AGENT.on) {
+          const convo = [{ role: 'system', content: sys }, ...apiMsgs];
+          for (let round = 0; round < 3; round++) {
+            const blocks = [...text.matchAll(/\u0060\u0060\u0060look\s*\n?([\s\S]*?)\u0060\u0060\u0060/g)];
+            if (!blocks.length) break;
+            log(`look: 命中 ${blocks.length} 个 look 块`);
+            const parts = [{ type: 'text', text: '【系统】' }];
+            let nOk = 0;
+            for (const b of blocks.slice(0, 3)) {
+              let tg = b[1].trim(); try { const j = JSON.parse(tg); tg = j.target || j.id || ''; } catch { }
+              const img = lookResolve(tg);
+              const uri = img ? await fetchImg(img) : null;
+              if (uri) { parts.push({ type: 'image_url', image_url: { url: uri } }); nOk++; }
+              parts.push({ type: 'text', text: (nOk ? '' : `目标「${tg}」未取到图片。`) });
+            }
+            parts[0] = { type: 'text', text: `【系统】${nOk ? '已附上 ' + nOk + ' 张图片，请基于图片真实内容回答用户的问题，不要再输出 look 块。' : '未取到图片，请如实说明并正常回答，不要再输出 look 块。'}` };
+            convo.push({ role: 'assistant', content: text });
+            convo.push({ role: 'user', content: parts });
+            const r3 = await req2(`${base}/v1/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(ap.key ? { Authorization: 'Bearer ' + ap.key } : {}) }, body: JSON.stringify({ model: ap.model || 'auto', messages: convo, max_tokens: 4000, temperature: 0.8 }) }, 300000);
+            const out3 = r3.json && r3.json.choices && r3.json.choices[0] && r3.json.choices[0].message && r3.json.choices[0].message.content;
+            log(`look: 二轮 status=${r3.status} out=${!!out3} ${r3.status !== 200 ? JSON.stringify(r3.json && r3.json.error || r3.status).slice(0, 200) : ''}`);
+            if (r3.status !== 200 || !out3) break;
+            text = String(out3).trim();
+          }
+        } else { text = text.replace(/\u0060\u0060\u0060look[\s\S]*?\u0060\u0060\u0060/g, '').trim(); }
+        return send(res, 200, { ok: true, text, compacted: !!summary, summary });
       } catch (e) { return send(res, 200, { ok: false, error: '大模型无响应：' + e.message }); }
     }
     if (p === '/api/vram' && req.method === 'POST') {
