@@ -108,10 +108,12 @@ window.addEventListener('hashchange', navigate);
 function renderHome() {
   state.feature = null;
   const favs = state.favorites || [];
+  let hid = []; try { hid = JSON.parse(localStorage.getItem('studioHidden') || '[]'); } catch { }
   const visible = state.features.filter(f => !f.canvasOnly && featOk(f));
-  let feats = state.catFilter === 'all' ? [...visible]
-    : state.catFilter === 'fav' ? visible.filter(f => favs.includes(f.id))
-    : visible.filter(f => f.cat === state.catFilter);
+  let feats = state.catFilter === 'hidden' ? visible.filter(f => hid.includes(f.id))
+    : state.catFilter === 'all' ? visible.filter(f => !hid.includes(f.id))
+    : state.catFilter === 'fav' ? visible.filter(f => favs.includes(f.id) && !hid.includes(f.id))
+    : visible.filter(f => f.cat === state.catFilter && !hid.includes(f.id));
   feats.sort((a, b) => (favs.includes(b.id) ? 1 : 0) - (favs.includes(a.id) ? 1 : 0));
   const catName = id => state.cats.find(c => c.id === id)?.name || id;
   $('#main').innerHTML = `
@@ -122,6 +124,7 @@ function renderHome() {
     <div class="chips">
       <button class="chip ${state.catFilter === 'all' ? 'on' : ''}" data-cat="all">✨ 全部功能</button>
       <button class="chip ${state.catFilter === 'fav' ? 'on' : ''}" data-cat="fav">⭐ 我的收藏${favs.length ? ` (${favs.length})` : ''}</button>
+      ${hid.length ? `<button class="chip ${state.catFilter === 'hidden' ? 'on' : ''}" data-cat="hidden">🙈 已隐藏 (${hid.length})</button>` : ''}
       ${state.cats.map(c => `<button class="chip ${state.catFilter === c.id ? 'on' : ''}" data-cat="${c.id}">${c.icon} ${c.name}</button>`).join('')}
     </div>
     <div class="grid">
@@ -129,6 +132,7 @@ function renderHome() {
       ${feats.map(f => `
         <div class="card cat-${f.cat}" data-goto="${f.id}">
           <button class="fav ${favs.includes(f.id) ? 'on' : ''}" data-fav="${f.id}" title="${favs.includes(f.id) ? '取消收藏' : '收藏'}">${favs.includes(f.id) ? '★' : '☆'}</button>
+          <button class="fav hided ${hid.includes(f.id) ? 'on' : ''}" data-hide="${f.id}" title="${hid.includes(f.id) ? '取消隐藏' : '隐藏（只在“已隐藏”分类可见）'}">${hid.includes(f.id) ? '🙈' : '🚫'}</button>
           <div class="icon">${f.icon}</div>
           <h3>${esc(f.title)}</h3>
           <div class="sub">${esc(f.sub)}</div>
@@ -139,7 +143,18 @@ function renderHome() {
     </div>`;
   $$('#main .chip').forEach(ch => ch.onclick = () => { state.catFilter = ch.dataset.cat; renderHome(); });
   $$('#main .card').forEach(cd => cd.onclick = () => location.hash = '/f/' + cd.dataset.goto);
-  $$('#main .fav').forEach(btn => btn.onclick = async (e) => {
+  $$('#main .hided').forEach(btn => btn.onclick = (e) => {
+    e.stopPropagation();
+    const id = btn.dataset.hide;
+    let h = []; try { h = JSON.parse(localStorage.getItem('studioHidden') || '[]'); } catch { }
+    const on = !h.includes(id);
+    h = on ? [...h, id] : h.filter(x => x !== id);
+    localStorage.setItem('studioHidden', JSON.stringify(h));
+    if (!on) state.catFilter = 'all';
+    renderHome();
+    toast(on ? '已隐藏，可在「🙈 已隐藏」里找回' : '已取消隐藏', 'ok');
+  });
+  $$('#main .fav:not(.hided)').forEach(btn => btn.onclick = async (e) => {
     e.stopPropagation();
     const id = btn.dataset.fav;
     const on = !(state.favorites || []).includes(id);
