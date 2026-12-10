@@ -654,7 +654,8 @@ const FEATURES = [
   {
     id: 'wan-animate', cat: 'video', kind: 'wanAnimate', icon: '🎭',
     title: 'Wan 动作迁移', sub: '人物图 + 驱动视频',
-    desc: '上传一张人物图 + 一段动作视频：让 TA 跳出同样的动作（Wan2.2-Animate，6 步极速，保留原视频音轨，77 帧）。',
+    desc: '上传一张人物图 + 一段动作视频：让 TA 跳出同样的动作（Wan2.2-Animate，6 步极速，保留原视频音轨，时长可选）。',
+    frames: [49, 77, 121], fpsOptions: [16],
     tags: ['动作迁移', '角色替换', '原声保留'],
     models: [{ v: 'Wan2.2/Animate/Wan2_2-Animate-14B_fp8_e4m3fn_scaled_KJ.safetensors', label: 'Wan2.2-Animate fp8' }],
     ratios: [['9:16', 480, 832], ['16:9', 832, 480]],
@@ -791,7 +792,8 @@ const BUILD = {
   wanAnimate(f, p, up) {
     if (!up.image) throw httpErr(400, '请先上传参考人物图');
     if (!up.video) throw httpErr(400, '请先上传驱动视频');
-    const w = p.w || 480, h = p.h || 832, len = 77, mres = Math.min(w, h);
+    const w = p.w || 480, h = p.h || 832, mres = Math.min(w, h);
+    let len = 4 * Math.floor(((parseInt(p.frames, 10) || 77) - 1) / 4) + 1; len = Math.min(Math.max(len, 17), 121);
     return {
       '1': { class_type: 'LoadImage', inputs: { image: up.image } },
       '2': { class_type: 'VHS_LoadVideo', inputs: { video: up.video, force_rate: 16, custom_width: w, custom_height: h, frame_load_cap: len, skip_first_frames: 0, select_every_nth: 1 } },
