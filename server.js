@@ -1654,7 +1654,7 @@ function saveCanvas(data, id) {
     .catch(e => log('canvas save fail', e.message));
 }
 function summarizeParams(f, p) {
-  const s = { prompt: (p.prompt || '').slice(0, 300), model: p.model, steps: p.steps, cfg: p.cfg, lora: p.lora || null };
+  const s = { prompt: (p.prompt || '').slice(0, 4000), model: p.model, steps: p.steps, cfg: p.cfg, lora: p.lora || null };
   if (p.w) s.size = `${p.w}x${p.h}`;
   if (p.frames) s.frames = p.frames;
   if (p.scale) s.scale = p.scale;
