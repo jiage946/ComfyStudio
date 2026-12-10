@@ -1939,7 +1939,7 @@ const server = http.createServer(async (req, res) => {
         return parts.join('｜');
       }).join('\n');
       const lookHist = history.slice(0, 10);
-      if (!CLI_AGENT.on) sys += '\n\n【看图】你能"看见"工坊已生成的图片：当用户想让你看/检查/点评/对比某个生成结果（如「看看刚生成的」「这张怎么样」「第三张手崩没崩」），不要凭空猜——先只输出一个代码块：\n\u0060\u0060\u0060look\n{"target":"..."}\n\u0060\u0060\u0060\ntarget 用下方「最近结果」的序号、条目 id、画布节点 id（如 n3）、或 last（最近一张图）；系统会把真实图片交给你，你再基于图片给出最终回答（那时不要再输出 look 块）。可一次 look 多个：输出多个 look 块即可。视频/音频暂不能查看。';
+      if (!CLI_AGENT.on) sys += '\n\n【看图】你能"看见"工坊已生成的图片：当用户想让你看/检查/点评/对比某个生成结果（如「看看刚生成的」「这张怎么样」「第三张手崩没崩」），不要凭空猜——先只输出一个代码块：\n\u0060\u0060\u0060look\n{"target":"..."}\n\u0060\u0060\u0060\ntarget 用下方「最近结果」的序号、条目 id、画布节点 id（如 n3）、或 last（最近一张图）；系统会把真实图片交给你，你再基于图片给出最终回答（那时不要再输出 look 块）。可一次 look 多个：输出多个 look 块即可。视频/音频暂不能查看。若用户看图后指出问题（如「手不对」「文字乱码」）或要求重新生成：看完图后不要只口头描述问题，直接输出 canvas 方案——用 {"id":"该节点id","params":{"prompt":"针对问题修正后的完整提示词"}} 修改该节点并在顶层加 "autoRun":true，让它自动重跑出新图。';
       if (lookHist.length && !CLI_AGENT.on) sys += '\n最近结果（序号从 0 开始）：\n' + lookHist.map((e, i) => { const rs = (e.results || []).filter(r => r.kind === 'image'); return `${i}. ${e.featureTitle}［${e.status}］${rs.length ? '含 ' + rs.length + ' 张图' : ''} id=${String(e.id).slice(0, 8)}`; }).join('\n');
       const chatProj = loadProjects().projects.find(x => x.id === String(body?.canvasId || '')) || curProject();
       sys += '\n\n【画布操作】你的核心定位：用户和你聊天，你把 TA 的需求通过画布实现出来。当用户表达任何创作/生成需求（要图、海报、立绘、视频、音乐、配音、3D、放大修图、去背景、写提示词、写资料文案等），优先直接给出画布方案把需求做出来，而不是只回一段文字提示词；需要产出实际内容时加 "autoRun":true 自动运行出结果。只有闲聊、咨询、答疑才用纯文字回复。输出方案时：'
