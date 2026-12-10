@@ -2302,9 +2302,13 @@ const server = http.createServer(async (req, res) => {
       const proj2 = loadProjects().projects.find(x => x.id === String(body?.canvasId || '')) || curProject();
       let cvs2 = null; try { cvs2 = loadCanvas(proj2.id); } catch { }
       const parts = [];
+      const imgsIn = (body?.images && typeof body.images === 'object') ? body.images : null;
       for (const tid of (Array.isArray(body?.targets) ? body.targets : []).slice(0, 3)) {
-        const nd = ((cvs2 && cvs2.nodes) || []).find(x => x.id === String(tid));
-        const rr = nd && (nd.out || []).find(o => o.kind === 'image' && typeof o.name === 'string');
+        let rr = imgsIn && imgsIn[String(tid)] && imgsIn[String(tid)].name ? { name: String(imgsIn[String(tid)].name), subfolder: String(imgsIn[String(tid)].subfolder || '') } : null;
+        if (!rr) {
+          const nd = ((cvs2 && cvs2.nodes) || []).find(x => x.id === String(tid));
+          rr = nd && (nd.out || []).find(o => o.kind === 'image' && typeof o.name === 'string');
+        }
         if (!rr) continue;
         try {
           const qs = new URLSearchParams({ filename: rr.name, subfolder: rr.subfolder || '', type: 'output' });

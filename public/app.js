@@ -1724,7 +1724,9 @@ async function apAutoCheck(targets, context) {
   apSysNote('🔍 质检：正在检查生成的图片…');
   let r = null;
   try {
-    const resp = await fetch('/api/autocheck' + (typeof cvProjQ === 'function' ? cvProjQ() : ''), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targets, context: String(context).slice(0, 800) }) });
+    const imgs = {};
+    for (const id of targets) { const n = typeof cvNode === 'function' ? cvNode(id) : null; const o = n && (n.out || []).find(x => x.kind === 'image' && typeof x.name === 'string'); if (o) imgs[id] = { name: o.name, subfolder: o.subfolder || '' }; }
+    const resp = await fetch('/api/autocheck' + (typeof cvProjQ === 'function' ? cvProjQ() : ''), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targets, images: imgs, context: String(context).slice(0, 800) }) });
     r = await resp.json().catch(() => null);
   } catch { }
   if (!r) return apSysNote('🔍 质检已跳过（网络/模型繁忙）', true);
