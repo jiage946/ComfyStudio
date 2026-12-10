@@ -1861,6 +1861,10 @@ function wireAgentPanel() {
     if (on) { apRender(); apProjLabel(); setTimeout(() => { const t = $('#apTa'); if (t && !panel.hidden) t.focus(); }, 60); }
   };
   document.body.classList.toggle('agent-open', !panel.hidden);
+  const syncApTop = () => { const tb = $('.topbar'); if (tb) document.documentElement.style.setProperty('--ap-top', tb.offsetHeight + 'px'); };
+  syncApTop(); window.addEventListener('resize', syncApTop);
+  try { new MutationObserver(syncApTop).observe(document.querySelector('.topbar'), { childList: true, subtree: true, attributes: true }); } catch { }
+  setInterval(syncApTop, 2000);
   window._agentRoute = (onCanvas) => {
     if (onCanvas) { if (desktop()) setOpen(true); } else setOpen(false);
   };
