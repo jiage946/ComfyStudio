@@ -32,7 +32,10 @@ const state = {
 
 /* ---------------- 工具 ---------------- */
 const api = async (path, opts) => {
-  const r = await fetch(path, opts ? { headers: { 'Content-Type': 'application/json' }, ...opts } : undefined);
+  const do1 = () => fetch(path, opts ? { headers: { 'Content-Type': 'application/json' }, ...opts } : undefined);
+  let r;
+  try { r = await do1(); }
+  catch { await new Promise(res => setTimeout(res, 2500)); r = await do1(); }
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
   if (!r.ok || j.ok === false) throw new Error(j.error || ('HTTP ' + r.status));
   return j;
