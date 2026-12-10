@@ -89,6 +89,7 @@ function navigate() {
   const h = location.hash.replace(/^#/, '') || '/';
   stopPoll();
   if (typeof CV !== 'undefined') CV.alive = false;
+  if (window._agentRoute) { try { window._agentRoute(h.startsWith('canvas')); } catch { } }
   const parts = h.split('/').filter(Boolean);
   $$('.nav a').forEach(a => a.classList.remove('on'));
   if (parts[0] === 'f' && parts[1]) {
@@ -1858,7 +1859,11 @@ function wireAgentPanel() {
   };
   btn.onclick = () => setOpen(panel.hidden);
   const desktop = () => matchMedia('(min-width: 901px)').matches;
-  if (desktop()) { panel.hidden = false; setTimeout(() => { apRender(); apProjLabel(); }, 100); }
+  window._agentRoute = (onCanvas) => {
+    btn.style.display = onCanvas ? '' : 'none';
+    if (onCanvas) { if (desktop()) setOpen(true); } else setOpen(false);
+  };
+  if (desktop() && location.hash.replace(/^#/, '').startsWith('canvas')) { panel.hidden = false; setTimeout(() => { apRender(); apProjLabel(); }, 100); }
   $('#apX').onclick = () => { if (desktop()) return; setOpen(false); };
   $('#apClear').onclick = () => { apMsgs = []; apSave(); apRender(); };
   $('#apSend').onclick = apSend;
