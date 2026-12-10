@@ -623,6 +623,7 @@ main:has(.cv-wrap) { max-width: none; padding: 0; }
 .ap-m.ap-meta { align-self: stretch; max-width: 100%; background: rgba(124, 108, 255, .07); border-left: 2px solid var(--acc); color: var(--tx2); font-size: 11.5px; }
 /* 助手面板打开时，画布配置抽屉与底部 dock 自动让位 */
 @media (min-width: 680px) {
+  body.agent-open .cv-wrap .cv-viewport { padding-right: var(--ap-w, 372px); box-sizing: border-box; }
   body.agent-open .cv-settings { right: calc(var(--ap-w, 372px) + 14px); }
   body.agent-open .cv-dock { width: min(660px, calc(100% - var(--ap-w, 372px) - 32px)); transform: translateX(calc(-50% - var(--ap-w, 372px) / 2)); }
 }
@@ -684,7 +685,7 @@ main:has(.cv-wrap) { max-width: none; padding: 0; }
 @media (min-width: 901px) {
   #chatBtn { display: none; }
   #apX { display: none; }
-  body { padding-right: var(--ap-w, 372px); }
+  body.agent-open { padding-right: var(--ap-w, 372px); }
   body.agent-open .cv-settings { right: 14px; }
   body.agent-open .cv-dock { width: min(660px, calc(100% - 32px)); transform: translateX(-50%); }
 }

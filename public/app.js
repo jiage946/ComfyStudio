@@ -85,11 +85,12 @@ async function shrinkToDataUrl(file, maxSide = 1536) {
 }
 
 /* ---------------- 路由 ---------------- */
+const parts0Canvas = (h) => (h.split('/').filter(Boolean)[0] || '') === 'canvas';
 function navigate() {
   const h = location.hash.replace(/^#/, '') || '/';
   stopPoll();
   if (typeof CV !== 'undefined') CV.alive = false;
-  if (window._agentRoute) { try { window._agentRoute(h.startsWith('canvas')); } catch { } }
+  if (window._agentRoute) { try { window._agentRoute(parts0Canvas(h)); } catch { } }
   const parts = h.split('/').filter(Boolean);
   $$('.nav a').forEach(a => a.classList.remove('on'));
   if (parts[0] === 'f' && parts[1]) {
@@ -1859,11 +1860,12 @@ function wireAgentPanel() {
     if (on) { apRender(); apProjLabel(); setTimeout(() => { const t = $('#apTa'); if (t && !panel.hidden) t.focus(); }, 60); }
   };
   btn.onclick = () => setOpen(panel.hidden);
+  document.body.classList.toggle('agent-open', !panel.hidden);
   window._agentRoute = (onCanvas) => {
     btn.style.display = onCanvas ? '' : 'none';
     if (onCanvas) { if (desktop()) setOpen(true); } else setOpen(false);
   };
-  if (desktop() && location.hash.replace(/^#/, '').startsWith('canvas')) { setOpen(true); }
+  if (desktop() && parts0Canvas(location.hash.replace(/^#/, ''))) { setOpen(true); }
   $('#apX').onclick = () => { if (desktop()) return; setOpen(false); };
   $('#apClear').onclick = () => { apMsgs = []; apSave(); apRender(); };
   $('#apSend').onclick = apSend;
