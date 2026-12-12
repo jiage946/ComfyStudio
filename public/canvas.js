@@ -567,6 +567,7 @@ function cvBindNode(el, n) {
   card.addEventListener('pointerdown', (e) => {
     if (e.target.closest('.cv-dot, .cv-zoom, audio')) return;
     e.preventDefault();
+    const downT = e.target;
     const sx = e.clientX, sy = e.clientY, ox = n.x, oy = n.y;
     let moved = false;
     card.setPointerCapture(e.pointerId);
@@ -580,11 +581,16 @@ function cvBindNode(el, n) {
       cvRenderGroups();
     };
     card.addEventListener('pointermove', mv);
-    card.addEventListener('pointerup', () => {
+    card.addEventListener('pointerup', (ev) => {
       card.removeEventListener('pointermove', mv);
       if (moved) {
         try { cvGroupAutoJoin(n, el); } catch { }
         cvSave(); return;
+      }
+      /* 点击已生成的结果图 = 仅放大查看，不切换设置面板（保留当前已选选项） */
+      if (downT.closest('.cv-prev')) {
+        if (n.out?.length) openLightbox({ results: n.out, idx: 0, feature: cvFeat(n.feat), params: null, entry: null });
+        return;
       }
       cvSelect(n.id);
     }, { once: true });
