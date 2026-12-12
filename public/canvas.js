@@ -146,7 +146,7 @@ function renderCanvas() {
       <button class="btn ghost sm" id="cvFit" title="适应内容">⛶</button>
       <button class="btn ghost sm" id="cvZoomOut">－</button>
       <button class="btn ghost sm" id="cvZoomIn">＋</button>
-      <span class="cv-hint">双击空白建分组框 · ＋ 添加节点 · 拖右侧 ● 引用生成 · 滚轮缩放</span>
+      <span class="cv-hint">双击空白加节点 · 面板「分组」页签建框 · 拖框边缘调整大小 · 滚轮缩放</span>
       <button class="btn ghost sm" id="chatBtn" title="Agent 创作助手">🤖 助手</button>
     </div>
     <div class="cv-viewport" id="cvViewport">
@@ -337,6 +337,27 @@ function cvRenderGroups() {
       document.addEventListener('pointermove', mv);
       document.addEventListener('pointerup', up, { once: true });
     });
+    for (const [dr, sty] of [['n', 'top:-5px;left:10px;right:10px;cursor:ns-resize'], ['s', 'bottom:-5px;left:10px;right:10px;cursor:ns-resize'], ['w', 'left:-5px;top:10px;bottom:10px;cursor:ew-resize'], ['e', 'right:-5px;top:10px;bottom:10px;cursor:ew-resize'], ['nw', 'top:-7px;left:-7px;width:14px;height:14px;cursor:nwse-resize'], ['ne', 'top:-7px;right:-7px;width:14px;height:14px;cursor:nesw-resize'], ['sw', 'bottom:-7px;left:-7px;width:14px;height:14px;cursor:nesw-resize'], ['se', 'bottom:-7px;right:-7px;width:14px;height:14px;cursor:nwse-resize']]) {
+      const hd = document.createElement('i');
+      hd.className = 'cv-gh'; hd.style.cssText = 'position:absolute;' + sty; hd.style.pointerEvents = 'auto';
+      hd.addEventListener('pointerdown', (ev) => {
+        ev.stopPropagation(); ev.preventDefault();
+        const z = CV.view.z || 1; let lx = ev.clientX, ly = ev.clientY;
+        const mv = (e2) => {
+          const dx = (e2.clientX - lx) / z, dy = (e2.clientY - ly) / z; lx = e2.clientX; ly = e2.clientY;
+          if (g.x === undefined) { const cur = cvGroupRect(g); if (!cur) return; g.x = cur.x; g.y = cur.y; g.w = cur.w; g.h = cur.h; }
+          if (dr.includes('e')) g.w = Math.max(140, g.w + dx);
+          if (dr.includes('s')) g.h = Math.max(90, g.h + dy);
+          if (dr.includes('w')) { const nw = Math.max(140, g.w - dx); g.x += g.w - nw; g.w = nw; }
+          if (dr.includes('n')) { const nh = Math.max(90, g.h - dy); g.y += g.h - nh; g.h = nh; }
+          d.style.cssText = `left:${g.x}px;top:${g.y}px;width:${g.w}px;height:${g.h}px;`;
+        };
+        const up = () => { document.removeEventListener('pointermove', mv); cvSave(); };
+        document.addEventListener('pointermove', mv);
+        document.addEventListener('pointerup', up, { once: true });
+      });
+      d.appendChild(hd);
+    }
     w.insertBefore(d, w.firstChild);
   }
 }
@@ -825,9 +846,15 @@ function cvPicker(wx, wy) {
   cvPickEl = document.createElement('div');
   cvPickEl.className = 'cv-pickmodal';
   let cat = null, qy = '';
-  const catName = (c) => esc(state.cats.find(x => x.id === c)?.name || (c === 'util' ? '工具' : c === 'text' ? '文本' : c));
+  const catName = (c) => c === 'group' ? '🗂 分组' : esc(state.cats.find(x => x.id === c)?.name || (c === 'util' ? '工具' : c === 'text' ? '文本' : c));
   const allFeats = () => [...(state.features || []).filter(featOk), AGENT_FEAT];
   const list = () => {
+    if (cat === 'group') {
+      cvPickEl.querySelector('.cv-pk-list').innerHTML = '<div class="cv-pk-item" data-grp="1"><span class="cv-pk-ic">🗂</span><div><b>分组框</b><small>圈住一组节点，可命名、整组移动</small></div></div>';
+      const it = cvPickEl.querySelector('[data-grp]');
+      if (it) it.onclick = () => { cvCreateGroup(wx, wy); cvClosePicker(); };
+      return;
+    }
     const fs = allFeats().filter(f => f.cat === cat && (!qy || (f.title + ' ' + (f.desc || '') + ' ' + f.id).toLowerCase().includes(qy.toLowerCase())));
     cvPickEl.querySelector('.cv-pk-list').innerHTML = fs.map(f => `<div class="cv-pk-item" data-f="${f.id}"><span class="cv-pk-ic">${f.icon || '🧩'}</span><div><b>${esc(f.title)}</b><small>${esc((f.desc || '').slice(0, 30))}</small></div>${f.inputs?.mask ? '<i class="cv-pk-mask">蒙版</i>' : ''}</div>`).join('') || '<div class="cv-pk-empty">没有匹配的功能</div>';
     $$('.cv-pk-item', cvPickEl).forEach(it => it.onclick = () => {
@@ -841,6 +868,7 @@ function cvPicker(wx, wy) {
     allFeats().forEach(f => { if (!cats.includes(f.cat)) cats.push(f.cat); });
     const rank = (c) => c === 'util' ? 2 : c === 'text' ? 1 : 0;
     cats.sort((a, b) => rank(a) - rank(b));
+    cats.push('group');
     if (!cat || !cats.includes(cat)) cat = cats[0];
     cvPickEl.querySelector('.cv-pk-tabs').innerHTML = cats.map(c => `<button class="cv-pk-tab${cat === c ? ' on' : ''}" data-c="${esc(c)}">${catName(c)}</button>`).join('');
     $$('.cv-pk-tab', cvPickEl).forEach(b => b.onclick = () => { cat = b.dataset.c; tabs(); list(); });
@@ -941,7 +969,7 @@ function cvBind() {
   vp.addEventListener('dblclick', (e) => {
     if (e.target.closest('.cv-node') || e.target.closest('.cv-toolbar') || e.target.closest('.cv-group')) return;
     const wr = cvWorld().getBoundingClientRect();
-    cvCreateGroup((e.clientX - wr.left) / CV.view.z - CV_W / 2, (e.clientY - wr.top) / CV.view.z - 30);
+    cvPicker((e.clientX - wr.left) / CV.view.z - CV_W / 2, (e.clientY - wr.top) / CV.view.z - 30);
   });
   const svg = $('#cvEdges');
   svg.addEventListener('dblclick', (e) => {
