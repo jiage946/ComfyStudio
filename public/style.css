@@ -553,12 +553,10 @@ main:has(.cv-wrap) { max-width: none; padding: 0; }
 .cv-pk-list { overflow-y: auto; padding: 0 8px 10px; flex: 1; min-height: 0; }
 @media (max-width: 720px) { .cv-hint { display: none; } .cv-wrap { min-height: 420px; } .cv-settings { width: 260px; } }
 /* ---------------- Agent 聊天面板（右侧常驻） ---------------- */
-.agent-side { position: fixed; right: 0; top: 0; bottom: 0; width: var(--ap-w, 372px); max-width: 94vw; z-index: 72; background: var(--bg2); border-left: 1px solid var(--line); display: flex; flex-direction: column; }
-body.agent-open .topbar { padding-right: calc(var(--ap-w, 372px) + 16px); }
+.agent-side { position: fixed; right: 0; top: var(--ap-top, 0px); bottom: 0; width: var(--ap-w, 372px); max-width: 94vw; z-index: 72; background: var(--bg2); border-left: 1px solid var(--line); display: flex; flex-direction: column; }
 body.agent-open main { margin-right: var(--ap-w, 372px); }
 @media (max-width: 900px) {
-  .agent-side { top: var(--ap-top, 0px); box-shadow: -14px 0 40px rgba(0, 0, 0, .5); }
-  body.agent-open .topbar { padding-right: 14px; }
+  .agent-side { box-shadow: -14px 0 40px rgba(0, 0, 0, .5); }
   body.agent-open main { margin-right: 0; }
 }
 .ap-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
@@ -702,8 +700,7 @@ body.agent-open main { margin-right: var(--ap-w, 372px); }
 @media (min-width: 901px) {
   #chatBtn { display: none; }
   #apX { display: none; }
-  body.agent-open { padding-right: var(--ap-w, 372px); }
-  body.agent-open .cv-settings { right: 14px; }
+  body.agent-open .cv-wrap .cv-viewport { padding-right: 0; }
   body.agent-open .cv-dock { width: min(660px, calc(100% - 32px)); transform: translateX(-50%); }
 }
 .agent-side.ap-drop { outline: 2px dashed var(--acc); outline-offset: -6px; background: rgba(124, 108, 255, .06); }
