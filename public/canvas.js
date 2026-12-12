@@ -77,7 +77,7 @@ const cvLinked = (id, slot) => CV.links.find(l => l.to.node === id && l.to.slot 
 const inputUrl = (name) => `/api/file?name=${encodeURIComponent(name)}&subfolder=&type=input`;
 const CV_STEP = ['sd', 'flux', 'qwen', 'qwenEdit', 'tryon', 'fluxFill', 'outpaint', 'wanT2V', 'wanI2V', 'flf2v', 'svd', 'zimage', 'controlnet', 'h3Image', 'portrait'];
 const CV_CFG = ['sd', 'flux', 'qwen', 'qwenEdit', 'tryon', 'wanT2V', 'wanI2V', 'flf2v', 'svd', 'zimage', 'h3Image', 'portrait'];
-const CV_LAB = { model: '模型', __ratio: '比例', mp: '分辨率', accel: '加速方式', seconds: '时长', frames: '帧数', duration: '时长', refSize: '参考图模式', shot: '构图', steps: '步数', cfg: 'CFG', task: '识别模式', threshold: '阈值', scale: '放大倍数', controlType: '控制类型', lyrics: '歌词', negative: '负面提示词', lora: '风格 LoRA', sampler: '采样器', scheduler: '调度器', guidance: 'Guidance', strength: '重绘幅度', seed: '种子（留空随机）' };
+const CV_LAB = { model: '模型', __ratio: '比例', mp: '分辨率', accel: '加速方式', seconds: '时长', frames: '帧数', duration: '时长', refSize: '参考图模式', shot: '构图', steps: '步数', cfg: 'CFG', task: '识别模式', threshold: '阈值', scale: '放大倍数', controlType: '控制类型', lyrics: '歌词', negative: '负面提示词', lora: '风格 LoRA', sampler: '采样器', scheduler: '调度器', guidance: 'Guidance', strength: '重绘幅度', seed: '种子（留空随机）', loraStrength: 'LoRA 强度', shift: 'Shift', fps: '帧率', videoFrames: '视频帧数', motionBucket: '运动强度', ctrlEnd: '控制结束', quick: '极速模式（LoRA 4 步）', pbr: 'PBR 材质贴图', faceCount: '面数', expand: '外扩比例 %', voice: '音色' };
 /* MiniMax 官方档位：w=ceil(√(MP·ar)/32)·32，h 取整到 32（与工作室一致） */
 const cvMpWH = (arW, arH, mp) => { const ar = arW / arH; const w = Math.ceil(Math.sqrt(mp * 1e6 * ar) / 32) * 32; const h = Math.max(32, Math.round(w / ar / 32) * 32); return [w, h]; };
 function cvFields(f) {
@@ -106,6 +106,15 @@ function cvFields(f) {
     if (schs.length) F.push({ k: 'scheduler', t: 'opt', opts: schs.map(s => [s, s]) });
     F.push({ k: 'seed', t: 'num' });
   }
+  if (f.loras) F.push({ k: 'loraStrength', t: 'num' });
+  if (f.defaults && 'shift' in f.defaults) F.push({ k: 'shift', t: 'num' });
+  if (f.defaults && 'fps' in f.defaults) F.push({ k: 'fps', t: 'num' });
+  if (f.kind === 'svd') { F.push({ k: 'videoFrames', t: 'num' }); F.push({ k: 'motionBucket', t: 'num' }); }
+  if (f.kind === 'controlnet') F.push({ k: 'ctrlEnd', t: 'num' });
+  if (f.quickLora) F.push({ k: 'quick', t: 'chk' });
+  if (f.kind === 'hunyuan3d') { F.push({ k: 'faceCount', t: 'num' }); F.push({ k: 'pbr', t: 'chk' }); }
+  if (f.expand) F.push({ k: 'expand', t: 'num' });
+  if (f.kind === 'tts') F.push({ k: 'voice', t: 'opt', opts: [] });
   if (f.kind === 'describe') F.push({ k: 'task', t: 'sel', opts: [['zh_vision', '中文详述'], ['more_detailed_caption', '超详英文'], ['detailed_caption', '详细英文'], ['caption', '一句话英文']] });
   if (f.kind === 'tagger') F.push({ k: 'threshold', t: 'num' });
   if (f.turbo) F.push({ k: 'accel', t: 'sel', opts: [['turbo', '⚡官方 Turbo'], ['pika', '🟣 Pika Flex'], ['off', '🐢 原速']] });
@@ -672,7 +681,7 @@ function cvSettings(n) {
     }
     if (fd.t === 'num') return `<div class="cv-fg"><label>${esc(CV_LAB[fd.k] || fd.k)}</label><input type="number" class="cv-fi" data-k="${fd.k}" value="${esc(String(v ?? ''))}" ${fd.k === 'threshold' ? 'step="0.05"' : ''}></div>`;
     if (fd.t === 'opt') return `<div class="cv-fg"><label>${esc(CV_LAB[fd.k] || fd.k)}</label><select class="cv-fi" data-k="${fd.k}">${fd.opts.map(o => `<option value="${esc(String(o[0]))}" ${String(o[0]) === String(v ?? '') ? 'selected' : ''}>${esc(String(o[1] ?? o[0]))}</option>`).join('')}</select></div>`;
-    if (fd.t === 'chk') return `<div class="cv-fg row"><label>${esc(fd.lab)}</label><button class="cv-switch ${v ? 'on' : ''}" data-k="${fd.k}"><i></i></button></div>`;
+    if (fd.t === 'chk') return `<div class="cv-fg row"><label>${esc(fd.lab || CV_LAB[fd.k] || fd.k)}</label><button class="cv-switch ${v ? 'on' : ''}" data-k="${fd.k}"><i></i></button></div>`;
     if (fd.t === 'ta') return `<div class="cv-fg"><label>${esc(CV_LAB[fd.k] || fd.k)}</label><textarea class="cv-fi" rows="4" data-k="${fd.k}" placeholder="${esc(fd.ph || '')}">${esc(v || '')}</textarea></div>`;
     return '';
   }).join('');
@@ -697,6 +706,17 @@ function cvSettings(n) {
     syncSizeInputs();
     cvSave(); cvRenderOne(n);
   });
+  (() => {
+    const vs = el.querySelector('select[data-k="voice"]');
+    if (vs && !vs.dataset.loaded) {
+      vs.dataset.loaded = '1';
+      fetch('/api/voices').then(r => r.json()).then(d => {
+        const list = Array.isArray(d) ? d : (d.voices || []);
+        const cur = String(cvParam(n, 'voice') || '');
+        vs.innerHTML = list.map(v => `<option ${String(v) === cur ? 'selected' : ''}>${esc(String(v))}</option>`).join('');
+      }).catch(() => { });
+    }
+  })();
   const sl = $('#cvSizeScale', el);
   const syncSizeInputs = () => {
     const wi = el.querySelector('input[data-k="w"]'), hi = el.querySelector('input[data-k="h"]');
