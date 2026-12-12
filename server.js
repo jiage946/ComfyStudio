@@ -974,13 +974,16 @@ const BUILD = {
   upscale(f, p, up) {
     if (!up.image) throw httpErr(400, '请先上传一张图片');
     const s = p.scale || 2;
-    const outW = p.outW || Math.round((p.srcW || 1024) * s / 2) * 2;
-    const outH = p.outH || Math.round((p.srcH || 1024) * s / 2) * 2;
+    const outW = p.outW || (p.srcW ? Math.round(p.srcW * s / 2) * 2 : 0);
+    const outH = p.outH || (p.srcH ? Math.round(p.srcH * s / 2) * 2 : 0);
+    const scaleNode = outW && outH
+      ? { class_type: 'ImageScale', inputs: { image: ['3', 0], upscale_method: 'lanczos', width: outW, height: outH, crop: 'disabled' } }
+      : { class_type: 'ImageScaleBy', inputs: { image: ['3', 0], upscale_method: 'lanczos', scale_by: s / (((String(p.model || f.models[0].v)).match(/(?:4x|x4)/i) || /(?:1x)/.test(String(p.model || f.models[0].v))) ? (/1x/.test(String(p.model || f.models[0].v)) ? 1 : 4) : 4) } };
     const nodes = {
       '1': { class_type: 'LoadImage', inputs: { image: up.image } },
       '2': { class_type: 'UpscaleModelLoader', inputs: { model_name: p.model || f.models[0].v } },
       '3': { class_type: 'ImageUpscaleWithModel', inputs: { upscale_model: ['2', 0], image: ['1', 0] } },
-      '4': { class_type: 'ImageScale', inputs: { image: ['3', 0], upscale_method: 'lanczos', width: outW, height: outH, crop: 'disabled' } },
+      '4': scaleNode,
       '5': { class_type: 'SaveImage', inputs: { images: ['4', 0], filename_prefix: `studio/${f.id}` } },
     };
     return nodes;
