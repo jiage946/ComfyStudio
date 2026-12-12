@@ -831,7 +831,7 @@ const BUILD = {
       '2': { class_type: 'QwenImage21Cache', inputs: { model: ['1', 0], device: 'auto', dtype: 'default' } },
       '3': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen3vl_8b_int8_convrot.safetensors', type: 'qwen_image' } },
       '4': { class_type: 'VAELoader', inputs: { vae_name: 'qwen_image_2.1_vae_bf16.safetensors' } },
-      '20': { class_type: 'TextEncodeQwenImage21', inputs: { clip: ['3', 0], prompt: p.prompt || '', negative_prompt: p.negative || '', resolution: p.quick ? 1024 : 768 } },
+      '20': { class_type: 'TextEncodeQwenImage21', inputs: { clip: ['3', 0], prompt: p.prompt || '', negative_prompt: p.negative || '', resolution: 1024 } },
       '30': { class_type: 'EmptyLatentImage', inputs: { width: p.w || 1024, height: p.h || 1024, batch_size: p.batch || 1 } },
       '32': { class_type: 'CFGGuider', inputs: { model: ['2', 0], positive: ['20', 0], negative: ['20', 1], cfg: p.quick ? 1 : (p.cfg ?? 3) } },
       '33': { class_type: 'KSamplerSelect', inputs: { sampler_name: 'euler' } },
@@ -940,7 +940,8 @@ const BUILD = {
       if (up.image2) { nodes['14'] = { class_type: 'LoadImage', inputs: { image: up.image2 } }; enc.images = enc.images || {}; enc.images.image_2 = ['14', 0]; }
       if (up.image3) { nodes['15'] = { class_type: 'LoadImage', inputs: { image: up.image3 } }; enc.images = enc.images || {}; enc.images.image_3 = ['15', 0]; }
       nodes['5'] = { class_type: 'TextEncodeQwenImage21', inputs: enc };
-      nodes['21'] = { class_type: 'CFGGuider', inputs: { cfg: p.cfg > 0 ? Math.min(p.cfg, 6) : 3.0, model: ['1', 0], positive: ['5', 0], negative: ['5', 1] } };
+      nodes['22'] = { class_type: 'QwenImage21Cache', inputs: { model: ['1', 0], device: 'auto', dtype: 'default' } };
+      nodes['21'] = { class_type: 'CFGGuider', inputs: { cfg: p.cfg > 0 ? Math.min(p.cfg, 6) : 3.0, model: ['22', 0], positive: ['5', 0], negative: ['5', 1] } };
       nodes['9'] = { class_type: 'SamplerCustomAdvanced', inputs: { noise: ['20', 0], guider: ['21', 0], sampler: ['19', 0], sigmas: ['18', 0], latent_image: ['17', 0] } };
       nodes['10'] = { class_type: 'VAEDecode', inputs: { samples: ['9', 0], vae: ['3', 0] } };
       nodes['11'] = { class_type: 'SaveImage', inputs: { images: ['10', 0], filename_prefix: `studio/${f.id}` } };
