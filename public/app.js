@@ -1946,10 +1946,10 @@ function wireAgentPanel() {
   try { new MutationObserver(syncApTop).observe(document.querySelector('.topbar'), { childList: true, subtree: true, attributes: true }); } catch { }
   setInterval(syncApTop, 2000);
   window._agentRoute = (onCanvas) => {
-    if (onCanvas) { if (desktop()) setOpen(true); } else setOpen(false);
+    if (!onCanvas) setOpen(false);
   };
-  if (desktop() && parts0Canvas(location.hash.replace(/^#/, ''))) { setOpen(true); }
-  $('#apX').onclick = () => { if (desktop()) return; setOpen(false); };
+  /* 默认收起；点「🤖 助手」展开 */
+  $('#apX').onclick = () => setOpen(false);
   $('#apClear').onclick = () => { apMsgs = []; apSave(); apRender(); };
   $('#apSend').onclick = apSend;
   $('#apFile').onclick = () => $('#apFileIn').click();
@@ -2020,7 +2020,7 @@ function wireAgentPanel() {
     const act = (s.providers || []).find(p => p.active) || (s.providers || [])[0];
     if (el) { const src = act ? act.name + (act.model ? ' · ' + act.model : '') : '未配置供应商'; el.textContent = src; el.title = '当前使用：' + src + '（设置 → Agent 供应商 可切换）'; }
   }).catch(() => { });
-  try { if (localStorage.getItem('studioAgentOpen') === '1') setOpen(true); } catch { }
+  /* 默认收起：用户点「🤖 助手」展开 */
 }
 
 (async function boot() {

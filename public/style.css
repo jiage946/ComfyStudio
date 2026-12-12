@@ -698,8 +698,6 @@ body.agent-open main { margin-right: var(--ap-w, 372px); }
 .ap-sk-saved { margin-top: 6px; font-size: 11px; color: #7fe0b0; }
 .ap-proj { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: #7fd7c0; background: rgba(64, 200, 170, .12); border: 1px solid rgba(64, 200, 170, .3); border-radius: 6px; padding: 2px 7px; }
 @media (min-width: 901px) {
-  #chatBtn { display: none; }
-  #apX { display: none; }
   body.agent-open .cv-wrap .cv-viewport { padding-right: 0; }
   body.agent-open .cv-dock { width: min(660px, calc(100% - 32px)); transform: translateX(-50%); }
 }
