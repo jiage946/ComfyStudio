@@ -260,14 +260,12 @@ function cvGroupAutoJoin(n, el) {
     const r = cvGroupRect(g, n.id);
     if (r && cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h) { hit = g; break; }
   }
-  let ch = false;
-  for (const g of CV.groups || []) {
-    const has = (g.members || []).includes(n.id);
-    if (g === hit && !has) { g.members.push(n.id); ch = true; }
-    else if (g !== hit && has) { g.members = g.members.filter(m => m !== n.id); ch = true; }
-  }
-  if (ch) { CV.groups = (CV.groups || []).filter(g => (g.members || []).length); cvRenderNodes(); }
-  return ch;
+  if (!hit || (hit.members || []).includes(n.id)) return false;
+  for (const g of CV.groups || []) if (g !== hit) g.members = (g.members || []).filter(m => m !== n.id);
+  hit.members.push(n.id);
+  CV.groups = (CV.groups || []).filter(g => (g.members || []).length);
+  cvRenderNodes();
+  return true;
 }
 function cvRenderGroups() {
   const w = cvWorld(); if (!w) return;
