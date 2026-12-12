@@ -664,7 +664,7 @@ function cvSettings(n) {
     if (fd.t === 'ta') return `<div class="cv-fg"><label>${esc(CV_LAB[fd.k] || fd.k)}</label><textarea class="cv-fi" rows="4" data-k="${fd.k}" placeholder="${esc(fd.ph || '')}">${esc(v || '')}</textarea></div>`;
     return '';
   }).join('');
-  const sizeGroup = f.ratios ? `<div class="cv-fg"><label>分辨率 <small style="color:var(--tx3);font-weight:400">8 的倍数，256–4096</small></label><div style="display:flex;gap:8px"><input type="number" class="cv-fi" data-k="w" min="256" max="4096" step="8" value="${cvParam(n, 'w') || ''}" placeholder="宽"><input type="number" class="cv-fi" data-k="h" min="256" max="4096" step="8" value="${cvParam(n, 'h') || ''}" placeholder="高"></div><label style="margin-top:10px">尺寸滑杆（等比缩放） <span style="color:var(--acc)" id="cvSizeVal">100%</span></label><input type="range" id="cvSizeScale" min="50" max="200" step="5" value="100" style="width:100%"></div>` : '';
+  const sizeGroup = f.ratios ? `<div class="cv-fg"><label>分辨率 <small style="color:var(--tx3);font-weight:400">8 的倍数，256–4096</small></label><div style="display:flex;gap:8px"><input type="number" class="cv-fi" data-k="w" min="256" max="4096" step="8" value="${cvParam(n, 'w') || ''}" placeholder="宽"><input type="number" class="cv-fi" data-k="h" min="256" max="4096" step="8" value="${cvParam(n, 'h') || ''}" placeholder="高"></div><label style="margin-top:10px">快捷分辨率 <small style="color:var(--tx3);font-weight:400">按当前比例缩放到长边</small></label><div style="display:flex;gap:6px;flex-wrap:wrap">${[1, 2, 3, 4].map(k => `<button class="cv-chip" data-k="__long" data-v="${k * 1024}">${k}k</button>`).join('')}</div><label style="margin-top:10px">尺寸滑杆（等比缩放） <span style="color:var(--acc)" id="cvSizeVal">100%</span></label><input type="range" id="cvSizeScale" min="50" max="200" step="5" value="100" style="width:100%"></div>` : '';
   el.innerHTML = `<div class="cv-set-head"><b>${esc(f.title)}</b><button id="cvSetX">✕</button></div><div class="cv-set-body">${groups + sizeGroup || '<div class="cv-pk-empty">该节点没有可调参数</div>'}</div>`;
   el.hidden = false;
   $('#cvSetX').onclick = () => { cvSettingsFor = null; el.hidden = true; };
@@ -682,24 +682,42 @@ function cvSettings(n) {
     }
     else if (['scale', 'seconds', 'frames', 'duration'].includes(c.dataset.k)) n.params[c.dataset.k] = +c.dataset.v;
     else n.params[c.dataset.k] = c.dataset.v;
+    syncSizeInputs();
     cvSave(); cvRenderOne(n);
   });
   const sl = $('#cvSizeScale', el);
+  const syncSizeInputs = () => {
+    const wi = el.querySelector('input[data-k="w"]'), hi = el.querySelector('input[data-k="h"]');
+    if (wi) wi.value = cvParam(n, 'w'); if (hi) hi.value = cvParam(n, 'h');
+  };
   if (sl) {
     let bw = 0, bh = 0;
     const base = () => { bw = cvParam(n, 'w') || 1024; bh = cvParam(n, 'h') || 1024; };
     sl.addEventListener('pointerdown', base);
+    sl.addEventListener('keydown', base);
     sl.addEventListener('input', () => {
       if (!bw) base();
       const pct = +sl.value, r8 = v => Math.max(256, Math.min(4096, Math.round(v * pct / 100 / 8) * 8));
       n.params.w = r8(bw); n.params.h = r8(bh);
-      const wi = el.querySelector('input[data-k="w"]'), hi = el.querySelector('input[data-k="h"]');
-      if (wi) wi.value = n.params.w; if (hi) hi.value = n.params.h;
+      syncSizeInputs();
       const lv = $('#cvSizeVal', el); if (lv) lv.textContent = pct + '%';
       cvRenderOne(n);
     });
-    sl.addEventListener('change', () => cvSave());
+    sl.addEventListener('change', () => { bw = 0; cvSave(); });
   }
+  $$('button[data-k="__long"]', el).forEach(b => b.addEventListener('pointerdown', (e) => e.stopPropagation()));
+  $$('button[data-k="__long"]', el).forEach(b => b.onclick = (e) => {
+    e.stopPropagation();
+    const long = +b.dataset.v;
+    const w0 = cvParam(n, 'w') || 1024, h0 = cvParam(n, 'h') || 1024;
+    const r8 = v => Math.max(256, Math.min(4096, Math.round(v / 8) * 8));
+    const s = long / Math.max(w0, h0);
+    let nw = r8(w0 * s), nh = r8(h0 * s);
+    if (nw >= nh) nw = r8(long); else nh = r8(long);
+    n.params.w = nw; n.params.h = nh;
+    if (sl) { sl.value = 100; const lv = $('#cvSizeVal', el); if (lv) lv.textContent = '100%'; }
+    cvSave(); cvRenderOne(n);
+  });
   $$('.cv-fi[data-k]', el).forEach(inp => inp.onchange = () => {
     n.params[inp.dataset.k] = inp.type === 'number' ? +inp.value : inp.value;
     cvSave(); cvRenderOne(n);
