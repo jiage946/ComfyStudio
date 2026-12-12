@@ -670,6 +670,7 @@ function cvSettings(n) {
   cvSettingsFor = n && !cvFeat(n.feat)?.inputs?.mask ? n.id : null;
   if (!n || cvFeat(n.feat)?.inputs?.mask) { el.hidden = true; el.innerHTML = ''; return; }
   const f = cvFeat(n.feat);
+  const sizeGroup = f.ratios ? `<div class="cv-fg"><label>分辨率 <small style="color:var(--tx3);font-weight:400">8 的倍数，256–4096</small></label><div style="display:flex;gap:8px"><input type="number" class="cv-fi" data-k="w" min="256" max="4096" step="8" value="${cvParam(n, 'w') || ''}" placeholder="宽"><input type="number" class="cv-fi" data-k="h" min="256" max="4096" step="8" value="${cvParam(n, 'h') || ''}" placeholder="高"></div><label style="margin-top:10px">快捷分辨率 <small style="color:var(--tx3);font-weight:400">按当前比例缩放到长边</small></label><div style="display:flex;gap:6px;flex-wrap:wrap">${[1, 2, 3, 4].map(k => `<button class="cv-chip" data-k="__long" data-v="${k * 1024}">${k}k</button>`).join('')}</div><label style="margin-top:10px">尺寸滑杆（等比缩放） <span style="color:var(--acc)" id="cvSizeVal">100%</span></label><input type="range" id="cvSizeScale" min="50" max="200" step="5" value="100" style="width:100%"></div>` : '';
   const groups = cvFields(f).map(fd => {
     const v = cvParam(n, fd.k);
     if (fd.t === 'sel') {
@@ -677,7 +678,7 @@ function cvSettings(n) {
         if (fd.k === '__ratio') { const [ow, oh] = o[0].split('x').map(Number); return f.mp ? Math.abs(cvParam(n, 'w') * oh - cvParam(n, 'h') * ow) < cvParam(n, 'h') * oh * 0.03 : (ow === cvParam(n, 'w') && oh === cvParam(n, 'h')); }
         return String(o[0]) === String(v);
       };
-      return `<div class="cv-fg"><label>${esc(CV_LAB[fd.k] || fd.k)}</label><div class="cv-chips">${fd.opts.map(o => `<button class="cv-chip ${on(o) ? 'on' : ''}" data-k="${fd.k}" data-v="${esc(String(o[0]))}">${esc(o[1])}</button>`).join('')}</div></div>`;
+      return `<div class="cv-fg"><label>${esc(CV_LAB[fd.k] || fd.k)}</label><div class="cv-chips">${fd.opts.map(o => `<button class="cv-chip ${on(o) ? 'on' : ''}" data-k="${fd.k}" data-v="${esc(String(o[0]))}">${esc(o[1])}</button>`).join('')}</div></div>` + (fd.k === '__ratio' ? sizeGroup : '');
     }
     if (fd.t === 'num') return `<div class="cv-fg"><label>${esc(CV_LAB[fd.k] || fd.k)}</label><input type="number" class="cv-fi" data-k="${fd.k}" value="${esc(String(v ?? ''))}" ${fd.k === 'threshold' ? 'step="0.05"' : ''}></div>`;
     if (fd.t === 'opt') return `<div class="cv-fg"><label>${esc(CV_LAB[fd.k] || fd.k)}</label><select class="cv-fi" data-k="${fd.k}">${fd.opts.map(o => `<option value="${esc(String(o[0]))}" ${String(o[0]) === String(v ?? '') ? 'selected' : ''}>${esc(String(o[1] ?? o[0]))}</option>`).join('')}</select></div>`;
@@ -685,8 +686,7 @@ function cvSettings(n) {
     if (fd.t === 'ta') return `<div class="cv-fg"><label>${esc(CV_LAB[fd.k] || fd.k)}</label><textarea class="cv-fi" rows="4" data-k="${fd.k}" placeholder="${esc(fd.ph || '')}">${esc(v || '')}</textarea></div>`;
     return '';
   }).join('');
-  const sizeGroup = f.ratios ? `<div class="cv-fg"><label>分辨率 <small style="color:var(--tx3);font-weight:400">8 的倍数，256–4096</small></label><div style="display:flex;gap:8px"><input type="number" class="cv-fi" data-k="w" min="256" max="4096" step="8" value="${cvParam(n, 'w') || ''}" placeholder="宽"><input type="number" class="cv-fi" data-k="h" min="256" max="4096" step="8" value="${cvParam(n, 'h') || ''}" placeholder="高"></div><label style="margin-top:10px">快捷分辨率 <small style="color:var(--tx3);font-weight:400">按当前比例缩放到长边</small></label><div style="display:flex;gap:6px;flex-wrap:wrap">${[1, 2, 3, 4].map(k => `<button class="cv-chip" data-k="__long" data-v="${k * 1024}">${k}k</button>`).join('')}</div><label style="margin-top:10px">尺寸滑杆（等比缩放） <span style="color:var(--acc)" id="cvSizeVal">100%</span></label><input type="range" id="cvSizeScale" min="50" max="200" step="5" value="100" style="width:100%"></div>` : '';
-  el.innerHTML = `<div class="cv-set-head"><b>${esc(f.title)}</b><button id="cvSetX">✕</button></div><div class="cv-set-body">${groups + sizeGroup || '<div class="cv-pk-empty">该节点没有可调参数</div>'}</div>`;
+  el.innerHTML = `<div class="cv-set-head"><b>${esc(f.title)}</b><button id="cvSetX">✕</button></div><div class="cv-set-body">${groups || '<div class="cv-pk-empty">该节点没有可调参数</div>'}</div>`;
   el.hidden = false;
   $('#cvSetX').onclick = () => { cvSettingsFor = null; el.hidden = true; };
   $$('.cv-chip', el).forEach(c => c.onclick = () => {
