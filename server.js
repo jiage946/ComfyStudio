@@ -442,7 +442,7 @@ const FEATURES = [
     title: 'Qwen 智能编辑', sub: '一句话 P 图 · 支持多参考图',
     desc: '上传照片 + 自然语言修改指令：换背景、换装、移除物体、风格迁移；最多再加 2 张参考图注入人脸/服装/元素。',
     tags: ['指令编辑', '3 图参考', '4 步加速'],
-    models: [{ v: 'qwen_image_edit_2509_fp8_e4m3fn.safetensors', label: 'Qwen-Image-Edit 2509' }],
+    models: [{ v: 'qwen_image_2.1_turbo_bf16.safetensors', label: 'Qwen-Image 2.1 Turbo 满血（推荐）' }, { v: 'qwen_image_2.1_turbo_int8_convrot.safetensors', label: 'Qwen-Image 2.1 Turbo int8（省显存）' }, { v: 'qwen_image_edit_2509_fp8_e4m3fn.safetensors', label: 'Qwen-Image-Edit 2509（旧版）' }],
     quickLora: 'Qwen-Image-Edit-2509-Lightning-4steps-V1.0-bf16.safetensors',
     defaults: { steps: 20, cfg: 2.5, sampler: 'euler', scheduler: 'simple', negative: '' },
     ratios: [['原图', 0, 0], ['1:1', 1024, 1024], ['9:16', 736, 1312], ['16:9', 1312, 736], ['3:4', 832, 1248], ['4:3', 1248, 832]],
@@ -922,6 +922,30 @@ const BUILD = {
 
   /* Qwen-Image-Edit 2509：指令编辑（支持 2-3 图参考） */
   qwenEdit(f, p, up) {
+    const model = p.model || f.models[0].v;
+    if (/2\.1/.test(model)) {
+      /* Qwen-Image 2.1：新一代管线——qwen3vl 视觉编码 + TextEncodeQwenImage21 参考图注入 + CFGGuider/手工 sigma（与 ComfyUI 满血工作流一致） */
+      const W = p.w > 0 && p.h > 0 ? p.w : 1024, H = p.w > 0 && p.h > 0 ? p.h : 1024;
+      const enc = { clip: ['2', 0], prompt: p.prompt || '', negative_prompt: p.negative || '', resolution: 1024, vae: ['3', 0] };
+      const nodes = {
+        '1': { class_type: 'UNETLoader', inputs: { unet_name: model, weight_dtype: 'default' } },
+        '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen3vl_8b_bf16.safetensors', type: 'qwen_image', device: 'default' } },
+        '3': { class_type: 'VAELoader', inputs: { vae_name: 'qwen_image_2.1_vae_bf16.safetensors' } },
+        '17': { class_type: 'EmptyLatentImage', inputs: { width: W, height: H, batch_size: 1 } },
+        '18': { class_type: 'ManualSigmas', inputs: { sigmas: '1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0' } },
+        '19': { class_type: 'KSamplerSelect', inputs: { sampler_name: 'euler' } },
+        '20': { class_type: 'RandomNoise', inputs: { noise_seed: (Number(p.seed) > 0 ? Number(p.seed) : Math.floor(Math.random() * 1e15)) } },
+      };
+      if (up.image) { nodes['4'] = { class_type: 'LoadImage', inputs: { image: up.image } }; enc.images = { image_1: ['4', 0] }; }
+      if (up.image2) { nodes['14'] = { class_type: 'LoadImage', inputs: { image: up.image2 } }; enc.images = enc.images || {}; enc.images.image_2 = ['14', 0]; }
+      if (up.image3) { nodes['15'] = { class_type: 'LoadImage', inputs: { image: up.image3 } }; enc.images = enc.images || {}; enc.images.image_3 = ['15', 0]; }
+      nodes['5'] = { class_type: 'TextEncodeQwenImage21', inputs: enc };
+      nodes['21'] = { class_type: 'CFGGuider', inputs: { cfg: p.cfg > 0 ? Math.min(p.cfg, 6) : 3.0, model: ['1', 0], positive: ['5', 0], negative: ['5', 1] } };
+      nodes['9'] = { class_type: 'SamplerCustomAdvanced', inputs: { noise: ['20', 0], guider: ['21', 0], sampler: ['19', 0], sigmas: ['18', 0], latent_image: ['17', 0] } };
+      nodes['10'] = { class_type: 'VAEDecode', inputs: { samples: ['9', 0], vae: ['3', 0] } };
+      nodes['11'] = { class_type: 'SaveImage', inputs: { images: ['10', 0], filename_prefix: `studio/${f.id}` } };
+      return nodes;
+    }
     if (!up.image) throw httpErr(400, '请先上传一张图片');
     const refInputs = { clip: ['2', 0], prompt: p.prompt || '', vae: ['3', 0], image1: p.w > 0 && p.h > 0 ? ['16', 0] : ['4', 0] };
     const nodes = {
