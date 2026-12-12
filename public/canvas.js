@@ -77,7 +77,7 @@ const cvLinked = (id, slot) => CV.links.find(l => l.to.node === id && l.to.slot 
 const inputUrl = (name) => `/api/file?name=${encodeURIComponent(name)}&subfolder=&type=input`;
 const CV_STEP = ['sd', 'flux', 'qwen', 'qwenEdit', 'tryon', 'fluxFill', 'outpaint', 'wanT2V', 'wanI2V', 'flf2v', 'svd', 'zimage', 'controlnet', 'h3Image', 'portrait'];
 const CV_CFG = ['sd', 'flux', 'qwen', 'qwenEdit', 'tryon', 'wanT2V', 'wanI2V', 'flf2v', 'svd', 'zimage', 'h3Image', 'portrait'];
-const CV_LAB = { model: '模型', __ratio: '比例', mp: '分辨率', accel: '加速方式', seconds: '时长', frames: '帧数', duration: '时长', refSize: '参考图模式', shot: '构图', steps: '步数', cfg: 'CFG', task: '识别模式', threshold: '阈值', scale: '放大倍数', controlType: '控制类型', lyrics: '歌词' };
+const CV_LAB = { model: '模型', __ratio: '比例', mp: '分辨率', accel: '加速方式', seconds: '时长', frames: '帧数', duration: '时长', refSize: '参考图模式', shot: '构图', steps: '步数', cfg: 'CFG', task: '识别模式', threshold: '阈值', scale: '放大倍数', controlType: '控制类型', lyrics: '歌词', negative: '负面提示词' };
 /* MiniMax 官方档位：w=ceil(√(MP·ar)/32)·32，h 取整到 32（与工作室一致） */
 const cvMpWH = (arW, arH, mp) => { const ar = arW / arH; const w = Math.ceil(Math.sqrt(mp * 1e6 * ar) / 32) * 32; const h = Math.max(32, Math.round(w / ar / 32) * 32); return [w, h]; };
 function cvFields(f) {
@@ -93,6 +93,7 @@ function cvFields(f) {
   if (f.durations) F.push({ k: 'duration', t: 'sel', opts: f.durations.map(s => [s, s + '秒']) });
   if (f.refModes) F.push({ k: 'refSize', t: 'sel', opts: [['match', 'match 快'], ['max', 'max 最像']] });
   if (f.pControls) F.push({ k: 'shot', t: 'sel', opts: f.pControls.shots.map(s => [s, s]) });
+  if (f.defaults && 'negative' in f.defaults) F.push({ k: 'negative', t: 'ta', ph: '不想要出现的元素，可留空（留空用该模型默认负面）' });
   if (CV_STEP.includes(f.kind)) F.push({ k: 'steps', t: 'num' });
   if (CV_CFG.includes(f.kind)) F.push({ k: 'cfg', t: 'num' });
   if (f.kind === 'describe') F.push({ k: 'task', t: 'sel', opts: [['zh_vision', '中文详述'], ['more_detailed_caption', '超详英文'], ['detailed_caption', '详细英文'], ['caption', '一句话英文']] });
