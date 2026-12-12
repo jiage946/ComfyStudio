@@ -341,6 +341,10 @@ function renderStudio() {
           <div class="field" style="margin:0"><label>自定义宽 <span class="val">8 的倍数</span></label><input type="number" id="custW" min="256" max="4096" step="8" value="${F.w}"></div>
           <div class="field" style="margin:0"><label>自定义高 <span class="val">8 的倍数</span></label><input type="number" id="custH" min="256" max="4096" step="8" value="${F.h}"></div>
         </div>
+        <label style="margin-top:10px">快捷分辨率 <span class="val">按当前比例等比缩放到长边</span></label>
+        <div class="ratio-grid" id="kGrid">
+          ${[1, 2, 3, 4].map(k => `<button class="ratio-btn" data-long="${k * 1024}">${k}k<small>${k * 1024}px</small></button>`).join('')}
+        </div>
         <div class="field" style="margin-top:10px"><label>尺寸滑杆（等比缩放） <span class="val" id="sizeVal">${F.sizePct ?? 100}%</span></label>
           <input type="range" id="sizeScale" min="50" max="200" step="5" value="${F.sizePct ?? 100}"></div>`}
         </div>` : ''}
@@ -711,6 +715,21 @@ function wireForm(f) {
   });
   on('custW', 'change', syncCustom);
   on('custH', 'change', syncCustom);
+  $$('#kGrid .ratio-btn').forEach(b => b.onclick = () => {
+    const long = +b.dataset.long;
+    const w0 = F.ratioBase ? F.ratioBase[0] : F.w, h0 = F.ratioBase ? F.ratioBase[1] : F.h;
+    const r8 = v => Math.max(256, Math.min(4096, Math.round(v / 8) * 8));
+    const s = long / Math.max(w0, h0);
+    let nw = r8(w0 * s), nh = r8(h0 * s);
+    if (nw >= nh) nw = r8(long); else nh = r8(long);
+    set('w', nw); set('h', nh);
+    F.ratioBase = [nw, nh]; F.sizePct = 100;
+    const ss = $('#sizeScale'); if (ss) ss.value = 100;
+    const sv = $('#sizeVal'); if (sv) sv.textContent = '100%';
+    const cw = $('#custW'), ch2 = $('#custH'); if (cw) cw.value = nw; if (ch2) ch2.value = nh;
+    $$('#ratioGrid .ratio-btn').forEach(x => x.classList.remove('on'));
+    $$('#kGrid .ratio-btn').forEach(x => x.classList.toggle('on', x === b));
+  });
   $$('#scaleGrid .ratio-btn').forEach(b => b.onclick = () => {
     $$('#scaleGrid .ratio-btn').forEach(x => x.classList.remove('on')); b.classList.add('on');
     set('scale', +b.dataset.s);
