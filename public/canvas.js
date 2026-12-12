@@ -235,7 +235,7 @@ function cvNodeHtml(n) {
   const st = n.status === 'run' ? '<span class="cv-ts run">运行中…</span>' : n.status === 'err' ? `<span class="cv-ts err" title="${esc(n.err || '')}">失败</span>` : n.status === 'done' ? '<span class="cv-ts ok">✓</span>' : '';
   return `
   ${sel ? `<div class="cv-tools">${r && r.kind !== 'text' ? `<button data-t="dl" title="下载">⬇</button>` : ''}<button data-t="del" title="删除">🗑</button></div>` : ''}
-  <div class="cv-title"><b class="cv-tname" title="双击重命名">${esc(n.name ? n.name + ' · ' + f.title : f.title)}</b>${st}</div>
+  <div class="cv-title"><b class="cv-tname" title="双击重命名">${esc(n.name ? n.name + ' · ' + f.title : f.title)}</b>${st}${(CV.groups || []).some(g => (g.members || []).includes(n.id)) ? '<button class="cv-ungroup" title="脱离分组">⏏ 脱离</button>' : ''}</div>
   <div class="cv-card${sel ? ' sel' : ''}" style="height:${cardH}px;width:${cardW}px${cardW < 270 ? ';margin:0 auto' : ''}">
     ${cvPreviewHtml(n)}
     ${(f.kind === 'compare' ? cvCmpUrls(n).every(Boolean) : r && (prim === 'image' || prim === 'video' || prim === 'text') && n.status !== 'run') ? `<button class="cv-zoom" title="${prim === 'text' ? '查看全文' : '放大查看'}"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8M10.5 7.8v5.4M7.8 10.5h5.4"/></svg></button>` : ''}
@@ -244,18 +244,40 @@ function cvNodeHtml(n) {
     ${(() => { const ok = cvOutKind(n); return ok ? `<i class="cv-dot out" data-dir="out" data-kind="${ok}" style="border-color:${CV_COLORS[ok]}" title="${prim ? '拖我 → 引用生成' : '拖我 → 连线（运行后产出' + ({ text: '文本', image: '图片', video: '视频', audio: '音频' }[ok]) + '）'}"></i>` : ''; })()}
   </div>`;
 }
+function cvGroupRect(g, excludeId) {
+  const w = cvWorld(); if (!w) return null;
+  const els = (g.members || []).filter(id => id !== excludeId).map(id => ({ n: cvNode(id), el: w.querySelector(`.cv-node[data-id="${id}"]`) })).filter(x => x.n && x.el);
+  if (!els.length) return null;
+  let x1 = 1e9, y1 = 1e9, x2 = -1e9, y2 = -1e9;
+  els.forEach(({ n, el }) => { x1 = Math.min(x1, n.x); y1 = Math.min(y1, n.y); x2 = Math.max(x2, n.x + el.offsetWidth); y2 = Math.max(y2, n.y + el.offsetHeight); });
+  const pad = 30;
+  return { x: x1 - pad, y: y1 - pad - 20, w: x2 - x1 + pad * 2, h: y2 - y1 + pad * 2 + 20 };
+}
+function cvGroupAutoJoin(n, el) {
+  const cx = n.x + (el ? el.offsetWidth : 260) / 2, cy = n.y + (el ? el.offsetHeight : 200) / 2;
+  let hit = null;
+  for (const g of CV.groups || []) {
+    const r = cvGroupRect(g, n.id);
+    if (r && cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h) { hit = g; break; }
+  }
+  let ch = false;
+  for (const g of CV.groups || []) {
+    const has = (g.members || []).includes(n.id);
+    if (g === hit && !has) { g.members.push(n.id); ch = true; }
+    else if (g !== hit && has) { g.members = g.members.filter(m => m !== n.id); ch = true; }
+  }
+  if (ch) { CV.groups = (CV.groups || []).filter(g => (g.members || []).length); cvRenderNodes(); }
+  return ch;
+}
 function cvRenderGroups() {
   const w = cvWorld(); if (!w) return;
   w.querySelectorAll('.cv-group').forEach(g => g.remove());
   for (const g of CV.groups || []) {
-    const els = (g.members || []).map(id => ({ n: cvNode(id), el: w.querySelector(`.cv-node[data-id="${id}"]`) })).filter(x => x.n && x.el);
-    if (!els.length) continue;
-    let x1 = 1e9, y1 = 1e9, x2 = -1e9, y2 = -1e9;
-    els.forEach(({ n, el }) => { x1 = Math.min(x1, n.x); y1 = Math.min(y1, n.y); x2 = Math.max(x2, n.x + el.offsetWidth); y2 = Math.max(y2, n.y + el.offsetHeight); });
-    const pad = 30;
+    const r0 = cvGroupRect(g);
+    if (!r0) continue;
     const d = document.createElement('div');
     d.className = 'cv-group';
-    d.style.cssText = `left:${x1 - pad}px;top:${y1 - pad - 20}px;width:${x2 - x1 + pad * 2}px;height:${y2 - y1 + pad * 2 + 20}px;`;
+    d.style.cssText = `left:${r0.x}px;top:${r0.y}px;width:${r0.w}px;height:${r0.h}px;`;
     d.innerHTML = `<span title="拖动标题可移动整组">${esc(String(g.label || '分组')).slice(0, 40)}</span>`;
     const sp = d.querySelector('span');
     sp.style.pointerEvents = 'auto'; sp.style.cursor = 'grab';
@@ -499,9 +521,19 @@ function cvBindNode(el, n) {
     card.addEventListener('pointermove', mv);
     card.addEventListener('pointerup', () => {
       card.removeEventListener('pointermove', mv);
-      if (moved) { cvSave(); return; }
+      if (moved) {
+        try { cvGroupAutoJoin(n, el); } catch { }
+        cvSave(); return;
+      }
       cvSelect(n.id);
     }, { once: true });
+  });
+  /* 脱离分组按钮 */
+  el.querySelector('.cv-ungroup')?.addEventListener('pointerdown', (e) => e.stopPropagation());
+  el.querySelector('.cv-ungroup')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    CV.groups = (CV.groups || []).map(g => ({ ...g, members: (g.members || []).filter(m => m !== n.id) })).filter(g => (g.members || []).length);
+    cvSave(); cvRenderNodes();
   });
   /* 图片右上角放大按钮 */
   el.querySelector('.cv-zoom')?.addEventListener('click', (e) => {

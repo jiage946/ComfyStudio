@@ -450,6 +450,8 @@ main:has(.cv-wrap) { max-width: none; padding: 0; }
 .cv-edges path { pointer-events: stroke; cursor: pointer; }
 
 .cv-node { position: absolute; width: 270px; z-index: 2; user-select: none; }
+.cv-ungroup { margin-left: auto; flex: 0 0 auto; background: var(--card2, rgba(255,255,255,.06)); border: 1px solid var(--line, rgba(255,255,255,.12)); color: var(--tx2); font-size: 10.5px; border-radius: 6px; padding: 1px 6px; cursor: pointer; }
+.cv-ungroup:hover { color: var(--tx); border-color: var(--accent, #7c6cff); }
 .cv-title { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--tx2); margin: 0 2px 5px; }
 .cv-title b { font-weight: 600; color: var(--tx); }
 .cv-ts { font-size: 10.5px; } .cv-ts.ok { color: #4ecdc4; } .cv-ts.err { color: #ff6b6b; } .cv-ts.run { color: #ffd166; }
