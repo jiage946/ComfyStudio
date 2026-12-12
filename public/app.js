@@ -1154,12 +1154,22 @@ function openLightbox({ results, idx, feature, params, entry }) {
       ${p.faceCount ? `<div class="kv"><b>面数</b>${(p.faceCount / 10000).toFixed(1)} 万</div>` : ''}
       ${entry ? `<div class="kv"><b>时间</b>${fmtTime(entry.createdAt)} · ${entry.status === 'done' ? '✓ 完成' : entry.status}</div>` : ''}
       <div class="kv"><b>文件</b>${esc(r.name || r.kind)}</div>
+      ${r.kind === 'image' || r.kind === 'video' ? '<div class="kv"><b>分辨率</b><span id="lbRes">读取中…</span></div>' : ''}
       <div class="acts">
         ${r.kind === 'text' ? `<button class="btn primary sm" id="lbCopy">📋 复制文本</button>` : ''}
         ${r.name ? `<button class="btn ${r.kind === 'text' ? 'ghost' : 'primary'} sm" id="lbDl">⬇️ 下载</button>` : ''}
         ${results.length > 1 ? `<button class="btn ghost sm" id="lbPrev">← 上一项</button><button class="btn ghost sm" id="lbNext">下一项 →</button>` : ''}
         ${entry && feature?.id ? `<button class="btn ghost sm" id="lbBackfill">📋 回填参数到工作室</button>` : ''}
       </div>`;
+    const resEl = $('#lbRes');
+    if (resEl) {
+      const media = $('#lbMedia img') || $('#lbMedia video');
+      if (media) {
+        const fill = () => { const w = media.naturalWidth || media.videoWidth, h = media.naturalHeight || media.videoHeight; if (w) { resEl.textContent = w + ' × ' + h + (r.kind === 'video' ? '' : ' px'); } };
+        if ((media.complete && media.naturalWidth) || (media.readyState >= 1)) fill();
+        media.addEventListener('load', fill); media.addEventListener('loadedmetadata', fill);
+      } else resEl.textContent = '—';
+    }
     const pv = $('#lbPrev'), nx = $('#lbNext');
     if (pv) pv.onclick = (e) => { e.stopPropagation(); render((i - 1 + results.length) % results.length); };
     if (nx) nx.onclick = (e) => { e.stopPropagation(); render((i + 1) % results.length); };
