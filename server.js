@@ -936,9 +936,9 @@ const BUILD = {
         '19': { class_type: 'KSamplerSelect', inputs: { sampler_name: 'euler' } },
         '20': { class_type: 'RandomNoise', inputs: { noise_seed: (Number(p.seed) > 0 ? Number(p.seed) : Math.floor(Math.random() * 1e15)) } },
       };
-      if (up.image) { nodes['4'] = { class_type: 'LoadImage', inputs: { image: up.image } }; enc.images = { image_1: ['4', 0] }; }
-      if (up.image2) { nodes['14'] = { class_type: 'LoadImage', inputs: { image: up.image2 } }; enc.images = enc.images || {}; enc.images.image_2 = ['14', 0]; }
-      if (up.image3) { nodes['15'] = { class_type: 'LoadImage', inputs: { image: up.image3 } }; enc.images = enc.images || {}; enc.images.image_3 = ['15', 0]; }
+      if (up.image) { nodes['4'] = { class_type: 'LoadImage', inputs: { image: up.image } }; enc['images.image_1'] = ['4', 0]; }
+      if (up.image2) { nodes['14'] = { class_type: 'LoadImage', inputs: { image: up.image2 } }; enc['images.image_2'] = ['14', 0]; }
+      if (up.image3) { nodes['15'] = { class_type: 'LoadImage', inputs: { image: up.image3 } }; enc['images.image_3'] = ['15', 0]; }
       nodes['5'] = { class_type: 'TextEncodeQwenImage21', inputs: enc };
       nodes['22'] = { class_type: 'QwenImage21Cache', inputs: { model: ['1', 0], device: 'auto', dtype: 'default' } };
       nodes['21'] = { class_type: 'CFGGuider', inputs: { cfg: p.cfg > 0 ? Math.min(p.cfg, 6) : 3.0, model: ['22', 0], positive: ['5', 0], negative: ['5', 1] } };
