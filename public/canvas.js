@@ -146,7 +146,7 @@ function renderCanvas() {
       <button class="btn ghost sm" id="cvFit" title="适应内容">⛶</button>
       <button class="btn ghost sm" id="cvZoomOut">－</button>
       <button class="btn ghost sm" id="cvZoomIn">＋</button>
-      <span class="cv-hint">双击空白加节点 · 拖右侧 ● 引用生成 · 点结果放大 · 滚轮缩放</span>
+      <span class="cv-hint">双击空白建分组框 · ＋ 添加节点 · 拖右侧 ● 引用生成 · 滚轮缩放</span>
       <button class="btn ghost sm" id="chatBtn" title="Agent 创作助手">🤖 助手</button>
     </div>
     <div class="cv-viewport" id="cvViewport">
@@ -266,12 +266,21 @@ function cvNodeHtml(n) {
 }
 function cvGroupRect(g, excludeId) {
   const w = cvWorld(); if (!w) return null;
+  const own = (g.x !== undefined && g.w > 0) ? { x: g.x, y: g.y, w: g.w, h: g.h } : null;
   const els = (g.members || []).filter(id => id !== excludeId).map(id => ({ n: cvNode(id), el: w.querySelector(`.cv-node[data-id="${id}"]`) })).filter(x => x.n && x.el);
-  if (!els.length) return null;
+  if (!els.length) return own;
   let x1 = 1e9, y1 = 1e9, x2 = -1e9, y2 = -1e9;
   els.forEach(({ n, el }) => { x1 = Math.min(x1, n.x); y1 = Math.min(y1, n.y); x2 = Math.max(x2, n.x + el.offsetWidth); y2 = Math.max(y2, n.y + el.offsetHeight); });
   const pad = 30;
-  return { x: x1 - pad, y: y1 - pad - 20, w: x2 - x1 + pad * 2, h: y2 - y1 + pad * 2 + 20 };
+  const r = { x: x1 - pad, y: y1 - pad - 20, w: x2 - x1 + pad * 2, h: y2 - y1 + pad * 2 + 20 };
+  if (!own) return r;
+  const x = Math.min(own.x, r.x), y = Math.min(own.y, r.y);
+  return { x, y, w: Math.max(own.x + own.w, r.x + r.w) - x, h: Math.max(own.y + own.h, r.y + r.h) - y };
+}
+function cvCreateGroup(x, y) {
+  CV.groups = CV.groups || [];
+  CV.groups.push({ label: '分组 ' + (CV.groups.length + 1), members: [], x: Math.round(x - 170), y: Math.round(y - 30), w: 340, h: 240 });
+  cvSave(); cvRenderGroups();
 }
 function cvGroupAutoJoin(n, el) {
   const cx = n.x + (el ? el.offsetWidth : 260) / 2, cy = n.y + (el ? el.offsetHeight : 200) / 2;
@@ -283,7 +292,7 @@ function cvGroupAutoJoin(n, el) {
   if (!hit || (hit.members || []).includes(n.id)) return false;
   for (const g of CV.groups || []) if (g !== hit) g.members = (g.members || []).filter(m => m !== n.id);
   hit.members.push(n.id);
-  CV.groups = (CV.groups || []).filter(g => (g.members || []).length);
+  CV.groups = (CV.groups || []).filter(g => (g.members || []).length || g.x !== undefined);
   cvRenderNodes();
   return true;
 }
@@ -296,9 +305,21 @@ function cvRenderGroups() {
     const d = document.createElement('div');
     d.className = 'cv-group';
     d.style.cssText = `left:${r0.x}px;top:${r0.y}px;width:${r0.w}px;height:${r0.h}px;`;
-    d.innerHTML = `<span title="拖动标题可移动整组">${esc(String(g.label || '分组')).slice(0, 40)}</span>`;
-    const sp = d.querySelector('span');
-    sp.style.pointerEvents = 'auto'; sp.style.cursor = 'grab';
+    d.innerHTML = `<span class="cv-gbar" title="拖动移动整组 · 双击重命名"><b>${esc(String(g.label || '分组')).slice(0, 40)}</b><i class="cv-gdel" title="删除分组框（不删节点）">✕</i></span>`;
+    const sp = d.querySelector('.cv-gbar');
+    const del = d.querySelector('.cv-gdel');
+    del.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    del.addEventListener('click', (ev) => { ev.stopPropagation(); CV.groups = (CV.groups || []).filter(x => x !== g); cvSave(); cvRenderGroups(); });
+    sp.addEventListener('dblclick', (ev) => {
+      ev.stopPropagation(); ev.preventDefault();
+      const inp = document.createElement('input');
+      inp.className = 'cv-gname'; inp.value = String(g.label || '分组');
+      sp.replaceWith(inp); inp.focus(); inp.select();
+      let done = false;
+      const fin = (save) => { if (done) return; done = true; if (save) { const v = inp.value.trim(); if (v) g.label = v.slice(0, 40); cvSave(); } cvRenderGroups(); };
+      inp.addEventListener('keydown', (e2) => { if (e2.key === 'Enter') fin(true); else if (e2.key === 'Escape') fin(false); });
+      inp.addEventListener('blur', () => fin(true));
+    });
     sp.addEventListener('pointerdown', (ev) => {
       ev.stopPropagation(); ev.preventDefault();
       const z = CV.view.z || 1; let lx = ev.clientX, ly = ev.clientY; let moved = false;
@@ -309,6 +330,7 @@ function cvRenderGroups() {
         const dx = (e2.clientX - lx) / z, dy = (e2.clientY - ly) / z;
         lx = e2.clientX; ly = e2.clientY;
         mm.forEach(n2 => { n2.x += dx; n2.y += dy; const nel = w.querySelector(`.cv-node[data-id="${n2.id}"]`); if (nel) { nel.style.left = n2.x + 'px'; nel.style.top = n2.y + 'px'; } });
+        if (g.x !== undefined) { g.x += dx; g.y += dy; }
         cvRenderEdges(); cvRenderGroups();
       };
       const up = () => { document.removeEventListener('pointermove', mv); if (moved) cvSave(); };
@@ -550,7 +572,7 @@ function cvBindNode(el, n) {
   el.querySelector('.cv-ungroup')?.addEventListener('pointerdown', (e) => e.stopPropagation());
   el.querySelector('.cv-ungroup')?.addEventListener('click', (e) => {
     e.stopPropagation();
-    CV.groups = (CV.groups || []).map(g => ({ ...g, members: (g.members || []).filter(m => m !== n.id) })).filter(g => (g.members || []).length);
+    CV.groups = (CV.groups || []).map(g => ({ ...g, members: (g.members || []).filter(m => m !== n.id) })).filter(g => (g.members || []).length || g.x !== undefined);
     cvSave(); cvRenderNodes();
   });
   /* 图片右上角放大按钮 */
@@ -917,9 +939,9 @@ function cvBind() {
     CV.view.z = z; cvApplyView(); cvSave();
   }, { passive: false });
   vp.addEventListener('dblclick', (e) => {
-    if (e.target.closest('.cv-node') || e.target.closest('.cv-toolbar')) return;
+    if (e.target.closest('.cv-node') || e.target.closest('.cv-toolbar') || e.target.closest('.cv-group')) return;
     const wr = cvWorld().getBoundingClientRect();
-    cvPicker((e.clientX - wr.left) / CV.view.z - CV_W / 2, (e.clientY - wr.top) / CV.view.z - 30);
+    cvCreateGroup((e.clientX - wr.left) / CV.view.z - CV_W / 2, (e.clientY - wr.top) / CV.view.z - 30);
   });
   const svg = $('#cvEdges');
   svg.addEventListener('dblclick', (e) => {
