@@ -1658,6 +1658,7 @@ async function apBuildCanvas(spec) {
   if (!CV.loaded) { CV.loaded = true; try { await cvFetch(); } catch { } }
   if (Array.isArray(spec.keep) && spec.keep.length) {
     const kp = new Set(spec.keep.map(String));
+    { const lk = new Set(); CV.groups.forEach(g => { if (g.locked) (g.members || []).forEach(m => lk.add(m)); }); lk.forEach(id => kp.add(id)); }
     CV.nodes = CV.nodes.filter(n => kp.has(n.id));
     CV.links = CV.links.filter(l => kp.has(l.from) && kp.has(l.to));
     CV.groups.forEach(g => { g.members = (g.members || []).filter(m => kp.has(m)); });
@@ -1666,6 +1667,7 @@ async function apBuildCanvas(spec) {
   }
   if (Array.isArray(spec.remove) && spec.remove.length) {
     const rm = new Set(spec.remove.map(String));
+    { const lk = new Set(); CV.groups.forEach(g => { if (g.locked) (g.members || []).forEach(m => lk.add(m)); }); const hit = [...rm].filter(id => lk.has(id)); if (hit.length) { hit.forEach(id => rm.delete(id)); toast(`已锁定分组内的节点（${hit.join('、')}）已保留，如需删除请先解锁`, 'ok'); } }
     CV.nodes = CV.nodes.filter(n => !rm.has(n.id));
     CV.links = CV.links.filter(l => !rm.has(l.from) && !rm.has(l.to));
     CV.groups.forEach(g => { g.members = (g.members || []).filter(m => !rm.has(m)); });

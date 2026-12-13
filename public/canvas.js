@@ -710,7 +710,9 @@ function cvPasteNode() {
   cvSave(); cvRenderNodes(); cvRenderDock();
   toast('已粘贴节点', 'ok');
 }
+const cvNodeLocked = (id) => (CV.groups || []).find(g => g.locked && (g.members || []).includes(id));
 function cvDeleteNode(n) {
+  { const lg = n && cvNodeLocked(n.id); if (lg) { toast(`该节点在已锁定的分组「${lg.label || '分组'}」内，解锁后才能删除`, 'err'); return; } }
   CV.nodes = CV.nodes.filter(x => x.id !== n.id);
   CV.links = CV.links.filter(l => l.from.node !== n.id && l.to.node !== n.id);
   CV.groups = (CV.groups || []).map(g => ({ ...g, members: (g.members || []).filter(m => m !== n.id) })).filter(g => g.members.length);
