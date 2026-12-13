@@ -587,11 +587,6 @@ function cvBindNode(el, n) {
         try { cvGroupAutoJoin(n, el); } catch { }
         cvSave(); return;
       }
-      /* 点击已生成的结果图 = 仅放大查看，不切换设置面板（保留当前已选选项） */
-      if (downT.closest('.cv-prev')) {
-        if (n.out?.length) openLightbox({ results: n.out, idx: 0, feature: cvFeat(n.feat), params: null, entry: null });
-        return;
-      }
       cvSelect(n.id);
     }, { once: true });
   });
