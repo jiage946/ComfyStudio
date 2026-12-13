@@ -247,7 +247,7 @@ function renderStudio() {
         }).join('')}
 
         ${showPrompt ? `
-        <div class="field"><label>${f.kind === 'svd' ? '提示词（SVD 不读文本，可留空）' : esc(f.promptLabel || '提示词')} <button class="opt-mini" id="promptOpt" title="用 AI 优化提示词（中英可选）">✨ 优化</button></label>
+        <div class="field"><label>${f.kind === 'svd' ? '提示词（SVD 不读文本，可留空）' : esc(f.promptLabel || '提示词')} <button class="opt-mini" id="promptOpt" title="用 AI 优化提示词（中英可选）">✨ 优化</button> <button class="opt-mini" id="promptCopy" title="复制提示词">📋 复制</button></label>
           <textarea id="prompt" placeholder="${esc(f.promptPlaceholder || '用文字描述你想生成的画面，中英文皆可…')}">${esc(F.prompt)}</textarea>
         </div>` : ''}
 
@@ -611,6 +611,7 @@ function wireForm(f) {
   $('#backHome').onclick = () => location.hash = '/';
   on('prompt', 'input', e => set('prompt', e.target.value));
   { const po = $('#promptOpt'); if (po) po.onclick = () => openPromptOptimize(() => $('#prompt').value, (t) => { const ta = $('#prompt'); ta.value = t; ta.dispatchEvent(new Event('input', { bubbles: true })); }); }
+  { const pc = $('#promptCopy'); if (pc) pc.onclick = () => { const ta = $('#prompt'); if (!ta) return; const done = () => { const t0 = pc.textContent; pc.textContent = '✓ 已复制'; setTimeout(() => { pc.textContent = t0; }, 1200); }; if (navigator.clipboard?.writeText) navigator.clipboard.writeText(ta.value).then(done, () => { ta.select(); document.execCommand('copy'); done(); }); else { ta.select(); document.execCommand('copy'); done(); } }; }
   on('negative', 'input', e => set('negative', e.target.value));
   on('model', 'change', e => set('model', e.target.value));
   on('frames', 'change', e => set('frames', +e.target.value));
