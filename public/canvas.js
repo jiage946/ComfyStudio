@@ -932,7 +932,7 @@ function cvPicker(wx, wy) {
 let cvProjEl = null;
 function cvCloseProjMenu() { if (cvProjEl) { cvProjEl.remove(); cvProjEl = null; document.removeEventListener('pointerdown', cvProjOut, true); } }
 function cvProjOut(e) { if (cvProjEl && !e.target.closest('.cv-projmenu') && !e.target.closest('#cvProj')) cvCloseProjMenu(); }
-async function cvProjFlush() { clearTimeout(CV.saveTimer); try { await api('/api/canvas', { method: 'POST', body: JSON.stringify({ nodes: CV.nodes, links: CV.links, view: CV.view, seq: CV.seq }) }); } catch { } }
+async function cvProjFlush() { clearTimeout(CV.saveTimer); try { const q = CV.proj && CV.proj.id ? '?id=' + encodeURIComponent(CV.proj.id) : cvProjQ(); await api('/api/canvas' + q, { method: 'POST', body: JSON.stringify({ nodes: CV.nodes, links: CV.links, groups: CV.groups || [], view: CV.view, seq: CV.seq }) }); } catch { } }
 async function cvProjLoad() {
   localStorage.removeItem('cvProjId');
   CV.nodes = []; CV.links = []; CV.groups = []; CV.sel = null; CV.sels = []; CV.seq = 1;
