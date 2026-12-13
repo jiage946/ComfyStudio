@@ -305,7 +305,7 @@ function cvRenderGroups() {
     const d = document.createElement('div');
     d.className = 'cv-group' + (g.locked ? ' locked' : '');
     d.style.cssText = `left:${r0.x}px;top:${r0.y}px;width:${r0.w}px;height:${r0.h}px;`;
-    d.innerHTML = `<span class="cv-gbar" title="拖动移动整组 · 双击重命名"><b>${esc(String(g.label || '分组')).slice(0, 40)}</b><i class="cv-gren" title="重命名分组">✏️</i><i class="cv-glock" title="${g.locked ? '解锁分组（解锁后才能删除）' : '锁定分组（锁定后不可删除）'}">${g.locked ? '🔓' : '🔒'}</i><i class="cv-gdel" title="删除分组框（不删节点）">✕</i></span>`;
+    d.innerHTML = `<span class="cv-gbar" title="拖动移动整组 · 双击重命名"><b>${esc(String(g.label || '分组')).slice(0, 40)}</b><i class="cv-gren" title="重命名分组">✏️</i><i class="cv-glock${g.locked ? ' on' : ''}" title="${g.locked ? '已锁定：点击解锁后才能删除' : '点击锁定：锁定后无法删除分组'}">${g.locked ? '🔒' : '🔓'}</i><i class="cv-gdel" title="删除分组框（不删节点）">✕</i></span>`;
     const sp = d.querySelector('.cv-gbar');
     const del = d.querySelector('.cv-gdel');
     del.addEventListener('pointerdown', (ev) => ev.stopPropagation());

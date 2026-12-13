@@ -728,3 +728,5 @@ body.agent-open main { margin-right: var(--ap-w, 372px); }
 .cv-group.locked { border-color: rgba(255, 196, 0, .55); }
 .cv-gren, .cv-glock { font-style: normal; cursor: pointer; opacity: .55; font-size: 12px; }
 .cv-gren:hover, .cv-glock:hover { opacity: 1; }
+
+.cv-glock.on { opacity: 1; filter: drop-shadow(0 0 4px rgba(255, 196, 0, .8)); }
