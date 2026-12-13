@@ -221,7 +221,7 @@ function cvComposerHtml(n) {
     ? `<div class="cv-slot text link" data-slot="prompt" style="border-color:${CV_COLORS.text}" title="提示词来自上游">📝 ${srcName(pl)}</div>`
     : `<div class="cv-slot text" title="可从文本节点的 ● 拖线接入">📝 提示词</div>`;
   const ph = f.kind === 'agent_text' ? '让 Agent 写什么？如：写一段雨夜赛博朋克人像的绘图提示词…' : f.lyrics ? '描述音乐风格…' : NO_PROMPT.includes(f.kind) ? '（该功能无需提示词）' : '描述要生成的内容…';
-  const promptTa = NO_PROMPT.includes(f.kind) ? '' : `<div class="cv-cp-taw"><textarea class="cv-cp-ta" data-k="prompt" rows="3" placeholder="${esc(ph)}" ${pl ? 'disabled title="已由上游文本连线提供"' : ''}>${esc(pl ? '🔗 使用上游文本输出' : (cvParam(n, 'prompt') || ''))}</textarea><button class="cv-cp-copy" title="复制提示词">📋</button></div>`;
+  const promptTa = NO_PROMPT.includes(f.kind) ? '' : `<textarea class="cv-cp-ta" data-k="prompt" rows="3" placeholder="${esc(ph)}" ${pl ? 'disabled title="已由上游文本连线提供"' : ''}>${esc(pl ? '🔗 使用上游文本输出' : (cvParam(n, 'prompt') || ''))}</textarea>`;
   return `
   <div class="cv-composer">
     ${slots.length || pl ? `<div class="cv-cp-lab">参考内容</div><div class="cv-cp-slots">${slotHtml}${promptChip}</div>` : ''}
@@ -695,13 +695,6 @@ function cvRenderDock() {
     const type = sl.dataset.type;
     cvPickFile(type === 'video' ? 'video/*' : type === 'audio' ? 'audio/*,video/*' : 'image/*', (f2) => cvUpload(n, sl.dataset.slot, f2));
   }));
-  el.querySelector('.cv-cp-copy')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const ta = el.querySelector('textarea[data-k="prompt"]'); if (!ta || !ta.value) { toast('还没有提示词可复制', 'err'); return; }
-    const btn = e.currentTarget; const done = () => { btn.textContent = '✓'; setTimeout(() => { btn.textContent = '📋'; }, 1200); };
-    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(ta.value).then(done, () => { ta.select(); document.execCommand('copy'); done(); });
-    else { ta.select(); document.execCommand('copy'); done(); }
-  });
   $$('.cv-slot-x', el).forEach(x => x.addEventListener('click', (e) => {
     e.stopPropagation();
     delete n.uploads[x.dataset.xslot];
@@ -739,18 +732,12 @@ function cvSettings(n) {
     if (fd.t === 'num') return `<div class="cv-fg"><label>${esc(CV_LAB[fd.k] || fd.k)}</label><input type="number" class="cv-fi" data-k="${fd.k}" value="${esc(String(v ?? ''))}" ${fd.k === 'threshold' ? 'step="0.05"' : ''}></div>`;
     if (fd.t === 'opt') return `<div class="cv-fg"><label>${esc(CV_LAB[fd.k] || fd.k)}</label><select class="cv-fi" data-k="${fd.k}">${fd.opts.map(o => `<option value="${esc(String(o[0]))}" ${String(o[0]) === String(v ?? '') ? 'selected' : ''}>${esc(String(o[1] ?? o[0]))}</option>`).join('')}</select></div>`;
     if (fd.t === 'chk') return `<div class="cv-fg row"><label>${esc(fd.lab || CV_LAB[fd.k] || fd.k)}</label><button class="cv-switch ${v ? 'on' : ''}" data-k="${fd.k}"><i></i></button></div>`;
-    if (fd.t === 'ta') return `<div class="cv-fg"><label class="cv-talab">${esc(CV_LAB[fd.k] || fd.k)}<button class="cv-tacopy" data-src="${fd.k}" title="复制${esc(CV_LAB[fd.k] || fd.k)}">📋 复制</button></label><textarea class="cv-fi" rows="4" data-k="${fd.k}" placeholder="${esc(fd.ph || '')}">${esc(v || '')}</textarea></div>`;
+    if (fd.t === 'ta') return `<div class="cv-fg"><label>${esc(CV_LAB[fd.k] || fd.k)}</label><textarea class="cv-fi" rows="4" data-k="${fd.k}" placeholder="${esc(fd.ph || '')}">${esc(v || '')}</textarea></div>`;
     return '';
   }).join('');
   el.innerHTML = `<div class="cv-set-head"><b>${esc(f.title)}</b><button id="cvSetX">✕</button></div><div class="cv-set-body">${groups || '<div class="cv-pk-empty">该节点没有可调参数</div>'}</div>`;
   el.hidden = false;
   $('#cvSetX').onclick = () => { cvSettingsFor = null; el.hidden = true; };
-  $$('.cv-tacopy', el).forEach(b => b.onclick = () => {
-    const ta = el.querySelector(`textarea[data-k="${b.dataset.src}"]`); if (!ta) return;
-    const done = () => { const t0 = b.textContent; b.textContent = '✓ 已复制'; setTimeout(() => { b.textContent = t0; }, 1200); };
-    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(ta.value).then(done, () => { ta.select(); document.execCommand('copy'); done(); });
-    else { ta.select(); document.execCommand('copy'); done(); }
-  });
   $$('.cv-chip', el).forEach(c => c.onclick = () => {
     if (c.dataset.k === '__ratio') {
       const [rw, rh] = c.dataset.v.split('x').map(Number);
