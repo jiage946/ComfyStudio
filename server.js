@@ -1686,7 +1686,20 @@ function saveCanvas(data, id) {
   const p = loadProjects().projects.find(x => x.id === targetId); if (p) p.updated = Date.now();
   persistProjects();
   const f = canvasFile(targetId);
+  const bd = CANVAS_DIR + '/backups';
   fsp.mkdir(CANVAS_DIR, { recursive: true })
+    .then(() => fsp.readFile(f, 'utf8').catch(() => null))
+    .then((old) => {
+      /* 覆盖前自动备份旧版本（每个项目保留最近 20 份，误删可回滚） */
+      if (!old || old === s) return;
+      return fsp.mkdir(bd, { recursive: true })
+        .then(() => fsp.copyFile(f, bd + '/' + targetId + '.' + Date.now() + '.json'))
+        .then(() => fsp.readdir(bd))
+        .then((all) => {
+          const mine = all.filter(x => x.startsWith(targetId + '.')).sort();
+          return Promise.all(mine.slice(0, Math.max(0, mine.length - 20)).map(x => fsp.unlink(bd + '/' + x).catch(() => { })));
+        }).catch(() => { });
+    })
     .then(() => fsp.writeFile(f, s))
     .catch(e => log('canvas save fail', e.message));
 }
