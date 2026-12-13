@@ -254,7 +254,7 @@ function cvNodeHtml(n) {
   const cardW = Math.round(w * sc), cardH = Math.round(h * sc);
   const st = n.status === 'run' ? '<span class="cv-ts run">运行中…</span>' : n.status === 'err' ? `<span class="cv-ts err" title="${esc(n.err || '')}">失败</span>` : n.status === 'done' ? '<span class="cv-ts ok">✓</span>' : '';
   return `
-  ${sel ? `<div class="cv-tools">${r && r.kind !== 'text' ? `<button data-t="dl" title="下载">⬇</button>` : ''}<button data-t="del" title="删除">🗑</button></div>` : ''}
+  ${sel ? `<div class="cv-tools">${r && r.kind !== 'text' ? `<button data-t="dl" title="下载">⬇</button>` : ''}<button data-t="copy" title="复制节点（Ctrl+C）">📋</button><button data-t="del" title="删除">🗑</button></div>` : ''}
   <div class="cv-title"><b class="cv-tname" title="双击重命名">${esc(n.name ? n.name + ' · ' + f.title : f.title)}</b>${st}${(CV.groups || []).some(g => (g.members || []).includes(n.id)) ? '<button class="cv-ungroup" title="脱离分组">⏏ 脱离</button>' : ''}</div>
   <div class="cv-card${sel ? ' sel' : ''}" style="height:${cardH}px;width:${cardW}px${cardW < 270 ? ';margin:0 auto' : ''}">
     ${cvPreviewHtml(n)}
@@ -665,8 +665,25 @@ function cvBindNode(el, n) {
   $$('.cv-tools button', el).forEach(b => b.addEventListener('click', (e) => {
     e.stopPropagation();
     if (b.dataset.t === 'del') cvDeleteNode(n);
+    if (b.dataset.t === 'copy') { CV.sel = n.id; cvCopyNode(); }
     if (b.dataset.t === 'dl') { const prim = cvPrimary(n); const r = prim && n.out.find(x => x.kind === prim); if (r) dlResult(r); }
   }));
+}
+function cvCopyNode() {
+  const n = cvNode(CV.sel); if (!n) return;
+  CV.clip = { feat: n.feat, name: n.name || '', params: JSON.parse(JSON.stringify(n.params || {})), uploads: JSON.parse(JSON.stringify(n.uploads || {})) };
+  CV.clipOff = 0;
+  toast('节点已复制，Ctrl+V 粘贴', 'ok');
+}
+function cvPasteNode() {
+  const c = CV.clip; if (!c || !cvFeat(c.feat)) { toast('剪贴板为空', 'err'); return; }
+  const r = $('#cvViewport').getBoundingClientRect();
+  CV.clipOff = (CV.clipOff || 0) + 42;
+  const id = 'n' + (CV.seq++);
+  CV.nodes.push({ id, feat: c.feat, name: c.name, x: Math.round((r.width / 2 - CV.view.x) / CV.view.z) + CV.clipOff - 130, y: Math.round((r.height / 2 - CV.view.y) / CV.view.z) + CV.clipOff - 90, params: JSON.parse(JSON.stringify(c.params)), uploads: JSON.parse(JSON.stringify(c.uploads)), out: [], status: 'idle' });
+  CV.sel = id;
+  cvSave(); cvRenderNodes(); cvRenderDock();
+  toast('已粘贴节点', 'ok');
 }
 function cvDeleteNode(n) {
   CV.nodes = CV.nodes.filter(x => x.id !== n.id);
@@ -1000,6 +1017,12 @@ function cvBind() {
       if (!CV.alive) return;
       if ((e.key === 'Delete' || e.key === 'Backspace') && CV.sel && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) {
         cvDeleteNode(cvNode(CV.sel));
+      }
+      if ((e.ctrlKey || e.metaKey) && CV.alive && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) {
+        const k = (e.key || '').toLowerCase();
+        if (k === 'c' && CV.sel) { cvCopyNode(); e.preventDefault(); }
+        else if (k === 'x' && CV.sel) { cvCopyNode(); cvDeleteNode(cvNode(CV.sel)); e.preventDefault(); }
+        else if (k === 'v' && CV.clip) { cvPasteNode(); e.preventDefault(); }
       }
     });
   }
