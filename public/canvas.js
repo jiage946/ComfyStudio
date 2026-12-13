@@ -303,13 +303,19 @@ function cvRenderGroups() {
     const r0 = cvGroupRect(g);
     if (!r0) continue;
     const d = document.createElement('div');
-    d.className = 'cv-group';
+    d.className = 'cv-group' + (g.locked ? ' locked' : '');
     d.style.cssText = `left:${r0.x}px;top:${r0.y}px;width:${r0.w}px;height:${r0.h}px;`;
-    d.innerHTML = `<span class="cv-gbar" title="拖动移动整组 · 双击重命名"><b>${esc(String(g.label || '分组')).slice(0, 40)}</b><i class="cv-gdel" title="删除分组框（不删节点）">✕</i></span>`;
+    d.innerHTML = `<span class="cv-gbar" title="拖动移动整组 · 双击重命名"><b>${esc(String(g.label || '分组')).slice(0, 40)}</b><i class="cv-gren" title="重命名分组">✏️</i><i class="cv-glock" title="${g.locked ? '解锁分组（解锁后才能删除）' : '锁定分组（锁定后不可删除）'}">${g.locked ? '🔓' : '🔒'}</i><i class="cv-gdel" title="删除分组框（不删节点）">✕</i></span>`;
     const sp = d.querySelector('.cv-gbar');
     const del = d.querySelector('.cv-gdel');
     del.addEventListener('pointerdown', (ev) => ev.stopPropagation());
-    del.addEventListener('click', (ev) => { ev.stopPropagation(); CV.groups = (CV.groups || []).filter(x => x !== g); cvSave(); cvRenderGroups(); });
+    del.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (g.locked) { toast('分组已锁定，请先点 🔓 解锁后再删除', 'err'); return; }
+      const cnt = (g.members || []).filter(id => cvNode(id)).length;
+      if (cnt && !window.confirm(`分组「${g.label || '分组'}」内还有 ${cnt} 个节点。\n删除分组框？（只删框，节点保留）`)) return;
+      CV.groups = (CV.groups || []).filter(x => x !== g); cvSave(); cvRenderGroups();
+    });
     const startRename = () => {
       const inp = document.createElement('input');
       inp.className = 'cv-gname'; inp.value = String(g.label || '分组');
@@ -319,6 +325,11 @@ function cvRenderGroups() {
       inp.addEventListener('keydown', (e2) => { if (e2.key === 'Enter') fin(true); else if (e2.key === 'Escape') fin(false); });
       inp.addEventListener('blur', () => fin(true));
     };
+    const ren = d.querySelector('.cv-gren'); const lock = d.querySelector('.cv-glock');
+    ren.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    ren.addEventListener('click', (ev) => { ev.stopPropagation(); startRename(); });
+    lock.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    lock.addEventListener('click', (ev) => { ev.stopPropagation(); g.locked = !g.locked; cvSave(); cvRenderGroups(); toast(g.locked ? '分组已锁定，锁定后无法删除' : '分组已解锁', 'ok'); });
     /* 原生 dblclick 重命名（不 preventDefault 才不会吞掉它）+ pointerdown 兜底自测双击 */
     sp.addEventListener('dblclick', (ev) => { ev.stopPropagation(); ev.preventDefault(); startRename(); });
     let lastTap = 0;

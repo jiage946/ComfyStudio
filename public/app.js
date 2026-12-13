@@ -1661,14 +1661,16 @@ async function apBuildCanvas(spec) {
     CV.nodes = CV.nodes.filter(n => kp.has(n.id));
     CV.links = CV.links.filter(l => kp.has(l.from) && kp.has(l.to));
     CV.groups.forEach(g => { g.members = (g.members || []).filter(m => kp.has(m)); });
-    CV.groups = CV.groups.filter(g => g.members.length);
+    CV.groups = CV.groups.filter(g => g.members.length || g.locked);
+    { const ls = CV.groups.filter(g => g.locked && !g.members.length); if (ls.length) toast(`已锁定的分组「${ls.map(g => g.label || '分组').join('、')}」已保留，如需删除请先在画布上解锁`, 'ok'); }
   }
   if (Array.isArray(spec.remove) && spec.remove.length) {
     const rm = new Set(spec.remove.map(String));
     CV.nodes = CV.nodes.filter(n => !rm.has(n.id));
     CV.links = CV.links.filter(l => !rm.has(l.from) && !rm.has(l.to));
     CV.groups.forEach(g => { g.members = (g.members || []).filter(m => !rm.has(m)); });
-    CV.groups = CV.groups.filter(g => g.members.length);
+    CV.groups = CV.groups.filter(g => g.members.length || g.locked);
+    { const ls = CV.groups.filter(g => g.locked && !g.members.length); if (ls.length) toast(`已锁定的分组「${ls.map(g => g.label || '分组').join('、')}」已保留，如需删除请先在画布上解锁`, 'ok'); }
   }
   const cvRatioParams = (feat, params) => {
     const p = { ...(params && typeof params === 'object' ? params : {}) };
