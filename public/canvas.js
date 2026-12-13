@@ -310,8 +310,7 @@ function cvRenderGroups() {
     const del = d.querySelector('.cv-gdel');
     del.addEventListener('pointerdown', (ev) => ev.stopPropagation());
     del.addEventListener('click', (ev) => { ev.stopPropagation(); CV.groups = (CV.groups || []).filter(x => x !== g); cvSave(); cvRenderGroups(); });
-    sp.addEventListener('dblclick', (ev) => {
-      ev.stopPropagation(); ev.preventDefault();
+    const startRename = () => {
       const inp = document.createElement('input');
       inp.className = 'cv-gname'; inp.value = String(g.label || '分组');
       sp.replaceWith(inp); inp.focus(); inp.select();
@@ -319,9 +318,15 @@ function cvRenderGroups() {
       const fin = (save) => { if (done) return; done = true; if (save) { const v = inp.value.trim(); if (v) g.label = v.slice(0, 40); cvSave(); } cvRenderGroups(); };
       inp.addEventListener('keydown', (e2) => { if (e2.key === 'Enter') fin(true); else if (e2.key === 'Escape') fin(false); });
       inp.addEventListener('blur', () => fin(true));
-    });
+    };
+    /* 原生 dblclick 重命名（不 preventDefault 才不会吞掉它）+ pointerdown 兜底自测双击 */
+    sp.addEventListener('dblclick', (ev) => { ev.stopPropagation(); ev.preventDefault(); startRename(); });
+    let lastTap = 0;
     sp.addEventListener('pointerdown', (ev) => {
-      ev.stopPropagation(); ev.preventDefault();
+      ev.stopPropagation();
+      const now = Date.now();
+      if (now - lastTap < 420) { lastTap = 0; startRename(); return; }
+      lastTap = now;
       const z = CV.view.z || 1; let lx = ev.clientX, ly = ev.clientY; let moved = false;
       const mm = (g.members || []).map(id => cvNode(id)).filter(Boolean);
       const mv = (e2) => {
