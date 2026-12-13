@@ -445,6 +445,7 @@ main:has(.cv-wrap) { max-width: none; padding: 0; }
 .cv-hint { font-size: 11px; color: var(--tx3); margin-left: auto; }
 .cv-viewport { flex: 1; position: relative; overflow: hidden; cursor: grab; touch-action: none; background-image: radial-gradient(circle, rgba(255,255,255,.06) 1px, transparent 1px); background-size: 26px 26px; }
 .cv-viewport.linking { cursor: crosshair; }
+.cv-marquee { position: absolute; z-index: 90; border: 1.5px dashed #3b82f6; background: rgba(59, 130, 246, .10); border-radius: 6px; pointer-events: none; }
 .cv-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .cv-edges { position: absolute; left: 0; top: 0; width: 4px; height: 4px; overflow: visible; pointer-events: none; z-index: 1; }
 .cv-edges path { pointer-events: stroke; cursor: pointer; }

@@ -1,7 +1,7 @@
 /* ============ Comfy Studio · 无限画布 v2（卡片 + 生成条 + 参数面板） ============ */
 'use strict';
 
-const CV = { nodes: [], links: [], groups: [], view: { x: 80, y: 60, z: 1 }, seq: 1, loaded: false, alive: false, saveTimer: null, fetching: false, sel: null };
+const CV = { nodes: [], links: [], groups: [], view: { x: 80, y: 60, z: 1 }, seq: 1, loaded: false, alive: false, saveTimer: null, fetching: false, sel: null, sels: [] };
 /* 顶栏实际高度 → CSS 变量，画布高度 = 100dvh - 顶栏 */
 { const tb = document.querySelector('.topbar'); const setTb = () => tb && document.documentElement.style.setProperty('--tb-h', tb.offsetHeight + 'px'); setTb(); addEventListener('resize', setTb); }
 const cvFeat = (id) => id === '_agent_text' ? AGENT_FEAT : (state.features || []).find(f => f.id === id);
@@ -146,7 +146,7 @@ function renderCanvas() {
       <button class="btn ghost sm" id="cvFit" title="适应内容">⛶</button>
       <button class="btn ghost sm" id="cvZoomOut">－</button>
       <button class="btn ghost sm" id="cvZoomIn">＋</button>
-      <span class="cv-hint">双击空白加节点 · 面板「分组」页签建框 · 拖框边缘调整大小 · 滚轮缩放</span>
+      <span class="cv-hint">右键空白加节点 · 左键选节点 · 左键拖框选 · 中键按住移动画布 · 滚轮缩放</span>
       <button class="btn ghost sm" id="chatBtn" title="Agent 创作助手">🤖 助手</button>
     </div>
     <div class="cv-viewport" id="cvViewport">
@@ -246,7 +246,7 @@ function cvSlotThumb(n, s, l) {
 }
 function cvNodeHtml(n) {
   const f = cvFeat(n.feat);
-  const sel = CV.sel === n.id;
+  const sel = cvIsSel(n.id);
   const prim = cvPrimary(n);
   const r = prim ? (n.out || []).find(x => x.kind === prim) : null;
   const w = f.kind === 'agent_text' ? 520 : +cvParam(n, 'w') || 1024, h = f.kind === 'agent_text' ? 400 : +cvParam(n, 'h') || 1024;
@@ -254,7 +254,7 @@ function cvNodeHtml(n) {
   const cardW = Math.round(w * sc), cardH = Math.round(h * sc);
   const st = n.status === 'run' ? '<span class="cv-ts run">运行中…</span>' : n.status === 'err' ? `<span class="cv-ts err" title="${esc(n.err || '')}">失败</span>` : n.status === 'done' ? '<span class="cv-ts ok">✓</span>' : '';
   return `
-  ${sel ? `<div class="cv-tools">${r && r.kind !== 'text' ? `<button data-t="dl" title="下载">⬇</button>` : ''}<button data-t="copy" title="复制节点（Ctrl+C）">📋</button><button data-t="del" title="删除">🗑</button></div>` : ''}
+  ${CV.sel === n.id ? `<div class="cv-tools">${r && r.kind !== 'text' ? `<button data-t="dl" title="下载">⬇</button>` : ''}<button data-t="copy" title="复制节点（Ctrl+C）">📋</button><button data-t="del" title="删除">🗑</button></div>` : ''}
   <div class="cv-title"><b class="cv-tname" title="双击重命名">${esc(n.name ? n.name + ' · ' + f.title : f.title)}</b>${st}${(CV.groups || []).some(g => (g.members || []).includes(n.id)) ? '<button class="cv-ungroup" title="脱离分组">⏏ 脱离</button>' : ''}</div>
   <div class="cv-card${sel ? ' sel' : ''}" style="height:${cardH}px;width:${cardW}px${cardW < 270 ? ';margin:0 auto' : ''}">
     ${cvPreviewHtml(n)}
@@ -401,12 +401,17 @@ function cvUpdateStatus(n) {
   if (CV.sel === n.id) { const cs = $('#cvDock .cv-cp-st'); if (cs) cs.textContent = n.prog ? `⏳ ${n.prog}%` : '⏳ 运行中…'; }
 }
 function cvSelect(id) {
-  if (CV.sel === id) return;
-  CV.sel = id;
+  if (CV.sel === id && !(CV.sels || []).length) return;
+  CV.sel = id; CV.sels = [];
   cvRenderNodes();
   cvRenderDock();
   cvSettings(id ? cvNode(id) : null);
 }
+/* 多选：sels 为选中 id 集合；sel 为主选中（唯一时=该节点，供属性面板用） */
+function cvIsSel(id) { return id === CV.sel || (CV.sels || []).includes(id); }
+function cvSelIds() { const s = new Set(CV.sels || []); if (cvNode(CV.sel || '')) s.add(CV.sel); return [...s]; }
+function cvSelectMulti(ids) { CV.sels = ids; CV.sel = ids.length === 1 ? ids[0] : null; cvRenderNodes(); cvRenderDock(); cvSettings(CV.sel ? cvNode(CV.sel) : null); }
+function cvToggleSel(id) { const s = new Set(cvSelIds()); s.has(id) ? s.delete(id) : s.add(id); cvSelectMulti([...s]); }
 
 /* ---------------- 连线 ---------------- */
 function cvPortXY(el) {
@@ -571,17 +576,26 @@ function cvBindNode(el, n) {
   });
   card.addEventListener('pointerdown', (e) => {
     if (e.target.closest('.cv-dot, .cv-zoom, audio')) return;
+    if (e.button !== 0) return; /* 中键=平移（冒泡到 viewport 处理），右键=菜单 */
     e.preventDefault();
-    const downT = e.target;
     const sx = e.clientX, sy = e.clientY, ox = n.x, oy = n.y;
     let moved = false;
+    /* 若本节点在多选中 → 整组联动拖动 */
+    const group = cvIsSel(n.id) && cvSelIds().length > 1
+      ? cvSelIds().filter(i => i !== n.id).map(i => cvNode(i)).filter(Boolean).map(nn => ({ n: nn, x: nn.x, y: nn.y })) : [];
     card.setPointerCapture(e.pointerId);
     const mv = (ev) => {
       const dx = ev.clientX - sx, dy = ev.clientY - sy;
       if (!moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+      if (!moved && !cvIsSel(n.id)) { CV.sel = n.id; CV.sels = []; }
       moved = true;
       n.x = ox + dx / CV.view.z; n.y = oy + dy / CV.view.z;
       el.style.left = n.x + 'px'; el.style.top = n.y + 'px';
+      group.forEach(g => {
+        g.n.x = g.x + dx / CV.view.z; g.n.y = g.y + dy / CV.view.z;
+        const ge = cvWorld().querySelector(`.cv-node[data-id="${g.n.id}"]`);
+        if (ge) { ge.style.left = g.n.x + 'px'; ge.style.top = g.n.y + 'px'; }
+      });
       cvRenderEdges();
       cvRenderGroups();
     };
@@ -589,10 +603,10 @@ function cvBindNode(el, n) {
     card.addEventListener('pointerup', (ev) => {
       card.removeEventListener('pointermove', mv);
       if (moved) {
-        try { cvGroupAutoJoin(n, el); } catch { }
+        try { cvGroupAutoJoin(n, el); group.forEach(g => cvGroupAutoJoin(g.n, cvWorld().querySelector(`.cv-node[data-id="${g.n.id}"]`))); } catch { }
         cvSave(); return;
       }
-      cvSelect(n.id);
+      if (ev.ctrlKey || ev.metaKey) cvToggleSel(n.id); else cvSelect(n.id);
     }, { once: true });
   });
   /* 脱离分组按钮 */
@@ -665,7 +679,7 @@ function cvBindNode(el, n) {
   $$('.cv-tools button', el).forEach(b => b.addEventListener('click', (e) => {
     e.stopPropagation();
     if (b.dataset.t === 'del') cvDeleteNode(n);
-    if (b.dataset.t === 'copy') { CV.sel = n.id; cvCopyNode(); }
+    if (b.dataset.t === 'copy') { CV.sel = n.id; CV.sels = []; cvCopyNode(); }
     if (b.dataset.t === 'dl') { const prim = cvPrimary(n); const r = prim && n.out.find(x => x.kind === prim); if (r) dlResult(r); }
   }));
 }
@@ -681,7 +695,7 @@ function cvPasteNode() {
   CV.clipOff = (CV.clipOff || 0) + 42;
   const id = 'n' + (CV.seq++);
   CV.nodes.push({ id, feat: c.feat, name: c.name, x: Math.round((r.width / 2 - CV.view.x) / CV.view.z) + CV.clipOff - 130, y: Math.round((r.height / 2 - CV.view.y) / CV.view.z) + CV.clipOff - 90, params: JSON.parse(JSON.stringify(c.params)), uploads: JSON.parse(JSON.stringify(c.uploads)), out: [], status: 'idle' });
-  CV.sel = id;
+  CV.sel = id; CV.sels = [];
   cvSave(); cvRenderNodes(); cvRenderDock();
   toast('已粘贴节点', 'ok');
 }
@@ -690,6 +704,7 @@ function cvDeleteNode(n) {
   CV.links = CV.links.filter(l => l.from.node !== n.id && l.to.node !== n.id);
   CV.groups = (CV.groups || []).map(g => ({ ...g, members: (g.members || []).filter(m => m !== n.id) })).filter(g => g.members.length);
   if (CV.sel === n.id) CV.sel = null;
+  CV.sels = (CV.sels || []).filter(i => i !== n.id);
   cvSave(); cvRenderNodes(); cvRenderDock(); cvSettings(null);
 }
 
@@ -854,7 +869,7 @@ function cvRefMenu(kind, fromNode, wx, wy, cx, cy) {
     const s = kind === 'text' ? { slot: 'prompt' } : cvFirstFreeSlot(target, kind);
     if (s) CV.links.push({ id: 'l' + (CV.seq++), from: { node: fromNode, kind }, to: { node: id, slot: s.slot } });
     cvCloseMenu();
-    CV.sel = id;
+    CV.sel = id; CV.sels = [];
     cvSave(); cvRenderNodes(); cvRenderDock(); cvSettings(target);
   });
   setTimeout(() => document.addEventListener('pointerdown', cvMenuOutside, true), 0);
@@ -882,7 +897,7 @@ function cvPicker(wx, wy) {
     cvPickEl.querySelector('.cv-pk-list').innerHTML = fs.map(f => `<div class="cv-pk-item" data-f="${f.id}"><span class="cv-pk-ic">${f.icon || '🧩'}</span><div><b>${esc(f.title)}</b><small>${esc((f.desc || '').slice(0, 30))}</small></div>${f.inputs?.mask ? '<i class="cv-pk-mask">蒙版</i>' : ''}</div>`).join('') || '<div class="cv-pk-empty">没有匹配的功能</div>';
     $$('.cv-pk-item', cvPickEl).forEach(it => it.onclick = () => {
       CV.nodes.push({ id: 'n' + (CV.seq++), feat: it.dataset.f, x: wx, y: wy, params: {}, uploads: {}, out: [], status: 'idle' });
-      CV.sel = 'n' + (CV.seq - 1);
+      CV.sel = 'n' + (CV.seq - 1); CV.sels = [];
       cvSave(); cvClosePicker(); cvRenderNodes(); cvRenderDock(); cvSettings(cvNode(CV.sel));
     });
   };
@@ -920,7 +935,7 @@ function cvProjOut(e) { if (cvProjEl && !e.target.closest('.cv-projmenu') && !e.
 async function cvProjFlush() { clearTimeout(CV.saveTimer); try { await api('/api/canvas', { method: 'POST', body: JSON.stringify({ nodes: CV.nodes, links: CV.links, view: CV.view, seq: CV.seq }) }); } catch { } }
 async function cvProjLoad() {
   localStorage.removeItem('cvProjId');
-  CV.nodes = []; CV.links = []; CV.groups = []; CV.sel = null; CV.seq = 1;
+  CV.nodes = []; CV.links = []; CV.groups = []; CV.sel = null; CV.sels = []; CV.seq = 1;
   await cvFetch();
   cvRenderDock(); cvSettings(null);
 }
@@ -970,16 +985,59 @@ function cvProjMenu() {
 /* ---------------- 全局事件 ---------------- */
 function cvBind() {
   const vp = $('#cvViewport'); if (!vp) return;
-  vp.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('.cv-node') || e.target.closest('.cv-toolbar')) return;
-    if (CV.sel) cvSelect(null);
+  /* 中键按住 = 平移画布（从节点上按住中键也可以）；触屏单指拖动保持平移 */
+  const panBy = (e) => {
+    e.preventDefault();
     const sx = e.clientX, sy = e.clientY, ox = CV.view.x, oy = CV.view.y;
     vp.setPointerCapture(e.pointerId);
     const mv = (ev) => { CV.view.x = ox + ev.clientX - sx; CV.view.y = oy + ev.clientY - sy; cvApplyView(); };
     const up = () => { vp.removeEventListener('pointermove', mv); cvSave(); };
     vp.addEventListener('pointermove', mv);
     vp.addEventListener('pointerup', up, { once: true });
+  };
+  vp.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.cv-toolbar')) return;
+    if (e.button === 1 || (e.pointerType === 'touch' && !e.target.closest('.cv-node'))) return panBy(e);
+    if (e.button !== 0) return;               /* 右键交给 contextmenu */
+    if (e.target.closest('.cv-node')) return; /* 节点由 card 处理 */
+    /* 左键在空白处：拖动=框选多节点；单击=取消选中（Ctrl+单击空白=清空选择） */
+    const sx = e.clientX, sy = e.clientY, vr = vp.getBoundingClientRect();
+    const base = (e.ctrlKey || e.metaKey) ? cvSelIds() : [];
+    let mq = null;
+    const hit = (ev) => {
+      const wr = cvWorld().getBoundingClientRect();
+      const x1 = Math.min(sx, ev.clientX), x2 = Math.max(sx, ev.clientX), y1 = Math.min(sy, ev.clientY), y2 = Math.max(sy, ev.clientY);
+      const ids = [];
+      $$('.cv-node', cvWorld()).forEach(el => {
+        const n = cvNode(el.dataset.id); if (!n) return;
+        const nx1 = wr.left + n.x * CV.view.z, ny1 = wr.top + n.y * CV.view.z;
+        const nx2 = nx1 + el.offsetWidth * CV.view.z, ny2 = ny1 + el.offsetHeight * CV.view.z;
+        if (nx1 < x2 && nx2 > x1 && ny1 < y2 && ny2 > y1) ids.push(el.dataset.id);
+      });
+      return ids;
+    };
+    vp.setPointerCapture(e.pointerId);
+    const mv = (ev) => {
+      if (!mq) {
+        if (Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 5) return;
+        mq = document.createElement('div'); mq.className = 'cv-marquee'; vp.appendChild(mq);
+      }
+      mq.style.left = (Math.min(sx, ev.clientX) - vr.left) + 'px'; mq.style.top = (Math.min(sy, ev.clientY) - vr.top) + 'px';
+      mq.style.width = Math.abs(ev.clientX - sx) + 'px'; mq.style.height = Math.abs(ev.clientY - sy) + 'px';
+      const ids = [...new Set(base.concat(hit(ev)))];
+      $$('.cv-node', cvWorld()).forEach(el => el.querySelector('.cv-card')?.classList.toggle('sel', ids.includes(el.dataset.id)));
+    };
+    const up = (ev) => {
+      vp.removeEventListener('pointermove', mv);
+      if (mq) { mq.remove(); cvSelectMulti([...new Set(base.concat(hit(ev)))]); }
+      else if (base.length) cvSelectMulti([]);
+      else if (CV.sel || (CV.sels || []).length) cvSelect(null);
+    };
+    vp.addEventListener('pointermove', mv);
+    vp.addEventListener('pointerup', up, { once: true });
   });
+  vp.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
+  vp.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); }); /* 抑制中键自动滚动 */
   vp.addEventListener('wheel', (e) => {
     e.preventDefault();
     const z0 = CV.view.z;
@@ -989,8 +1047,11 @@ function cvBind() {
     CV.view.x = cx - (cx - CV.view.x) * z / z0; CV.view.y = cy - (cy - CV.view.y) * z / z0;
     CV.view.z = z; cvApplyView(); cvSave();
   }, { passive: false });
-  vp.addEventListener('dblclick', (e) => {
-    if (e.target.closest('.cv-node') || e.target.closest('.cv-toolbar') || e.target.closest('.cv-group')) return;
+  /* 右键空白 = 新建节点（替代原双击）；右键节点 = 仅屏蔽系统菜单 */
+  vp.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('.cv-toolbar')) return;
+    e.preventDefault();
+    if (e.target.closest('.cv-node') || e.target.closest('.cv-group')) return;
     const wr = cvWorld().getBoundingClientRect();
     cvPicker((e.clientX - wr.left) / CV.view.z - CV_W / 2, (e.clientY - wr.top) / CV.view.z - 30);
   });
@@ -1015,8 +1076,9 @@ function cvBind() {
     cvBind.keyed = true;
     document.addEventListener('keydown', (e) => {
       if (!CV.alive) return;
-      if ((e.key === 'Delete' || e.key === 'Backspace') && CV.sel && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) {
-        cvDeleteNode(cvNode(CV.sel));
+      if ((e.key === 'Delete' || e.key === 'Backspace') && cvSelIds().length && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) {
+        e.preventDefault();
+        cvSelIds().forEach(id => { const nn = cvNode(id); if (nn) cvDeleteNode(nn); });
       }
       if ((e.ctrlKey || e.metaKey) && CV.alive && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) {
         const k = (e.key || '').toLowerCase();
