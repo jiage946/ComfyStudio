@@ -1160,7 +1160,7 @@ function openLightbox({ results, idx, feature, params, entry }) {
     const p = params || {};
     $('#lbMeta').innerHTML = `
       <h4>${esc(feature?.title || '')}</h4>
-      ${p.prompt ? `<div class="kv"><b>提示词</b>${esc(p.prompt)}</div>` : ''}
+      ${p.prompt ? `<div class="kv"><b>提示词<button class="lb-ppcopy" title="复制提示词">📋 复制</button></b>${esc(p.prompt)}</div>` : ''}
       ${p.model ? `<div class="kv"><b>模型</b>${esc(String(p.model).split('/').pop())}</div>` : ''}
       ${p.lora ? `<div class="kv"><b>LoRA</b>${esc(String(p.lora).split('/').pop())}</div>` : ''}
       ${p.size ? `<div class="kv"><b>尺寸</b>${esc(p.size)}</div>` : (p.w ? `<div class="kv"><b>尺寸</b>${p.w}×${p.h}</div>` : '')}
@@ -1207,6 +1207,13 @@ function openLightbox({ results, idx, feature, params, entry }) {
       closeLb();
       location.hash = '/f/' + feature.id;
       toast('参数已回填（图片需重新上传）', 'ok');
+    };
+    /* 复制提示词 */
+    const ppc = $('#lbMeta .lb-ppcopy');
+    if (ppc) ppc.onclick = () => {
+      const done = () => { const t0 = ppc.textContent; ppc.textContent = '✓ 已复制'; setTimeout(() => { ppc.textContent = t0; }, 1200); };
+      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(p.prompt).then(done, () => { const t = document.createElement('textarea'); t.value = p.prompt; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); done(); });
+      else { const t = document.createElement('textarea'); t.value = p.prompt; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); done(); }
     };
     /* 「大图」：单独弹出纯图片全屏查看（滚轮缩放） */
     const zbtn = $('#lbMedia .lb-zoom');
