@@ -35,7 +35,10 @@ const api = async (path, opts) => {
   const do1 = () => fetch(path, opts ? { headers: { 'Content-Type': 'application/json' }, ...opts } : undefined);
   let r;
   try { r = await do1(); }
-  catch { await new Promise(res => setTimeout(res, 2500)); r = await do1(); }
+  catch (e) {
+    if (e && e.name === 'AbortError') throw e;
+    await new Promise(res => setTimeout(res, 2500)); r = await do1();
+  }
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
   if (!r.ok || j.ok === false) throw new Error(j.error || ('HTTP ' + r.status));
   return j;
@@ -1958,19 +1961,22 @@ function openPromptOptimize(getText, setText) {
     <div class="opt-btns"><button class="btn ghost sm opt-run">🪄 生成优化</button><span style="flex:1"></span><button class="btn primary sm opt-use" disabled>使用这个</button></div>
   </div>`;
   document.body.appendChild(ov);
-  const close = () => ov.remove();
+  const close = () => { if (ac) ac.abort(); ov.remove(); };
   $('.opt-x', ov).onclick = close;
   ov.onclick = (e) => { if (e.target === ov) close(); };
   $$('.opt-langs .chip', ov).forEach(b => b.onclick = () => { lang = b.dataset.l; $$('.opt-langs .chip', ov).forEach(x => x.classList.toggle('on', x === b)); });
   const out = $('.opt-out', ov), runBtn = $('.opt-run', ov), useBtn = $('.opt-use', ov);
+  let ac = null, busy = false;
   runBtn.onclick = async () => {
-    runBtn.disabled = true; runBtn.textContent = '⏳ 优化中…';
+    if (busy) { if (ac) ac.abort(); return; }
+    busy = true; runBtn.textContent = '⏹ 停止';
+    ac = new AbortController();
     try {
-      const r = await api('/api/optimize', { method: 'POST', body: JSON.stringify({ prompt: srcT, lang }) });
+      const r = await api('/api/optimize', { method: 'POST', body: JSON.stringify({ prompt: srcT, lang }), signal: ac.signal });
       if (r.ok) { out.value = r.text; useBtn.disabled = false; }
       else toast(r.error || '优化失败', 'err');
-    } catch (e) { toast('优化失败：' + e.message, 'err'); }
-    runBtn.disabled = false; runBtn.textContent = '🪄 生成优化';
+    } catch (e) { if (e && e.name === 'AbortError') toast('已停止优化', 'ok'); else toast('优化失败：' + e.message, 'err'); }
+    busy = false; runBtn.textContent = '🪄 生成优化';
   };
   useBtn.onclick = () => { if (out.value.trim()) { setText(out.value.trim()); toast('已替换提示词 ✨', 'ok'); } close(); };
 }
