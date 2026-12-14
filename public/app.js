@@ -1096,7 +1096,6 @@ function prEdit(x) {
   document.body.appendChild(ov);
   if (x) { ov.querySelector('#prPrompt').value = x.prompt || ''; ov.querySelector('#prNeg').value = x.negative || ''; }
   const close = () => ov.remove();
-  ov.onclick = (e) => { if (e.target === ov) close(); };
   ov.querySelector('#prCancel').onclick = close;
   ov.querySelector('#prOk').onclick = async () => {
     const body = { id: x?.id, name: ov.querySelector('#prName').value, prompt: ov.querySelector('#prPrompt').value, negative: ov.querySelector('#prNeg').value };
@@ -1142,7 +1141,6 @@ function skEdit(sk) {
   document.body.appendChild(ov);
   if (sk) ov.querySelector('#skContent').value = sk.content || '';
   const close = () => ov.remove();
-  ov.onclick = (e) => { if (e.target === ov) close(); };
   ov.querySelector('#skCancel').onclick = close;
   ov.querySelector('#skOk').onclick = async () => {
     const body = { id: sk?.id, name: ov.querySelector('#skName').value, desc: ov.querySelector('#skDesc').value, content: ov.querySelector('#skContent').value };
