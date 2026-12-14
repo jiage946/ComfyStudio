@@ -711,7 +711,8 @@ function wireForm(f) {
   /* 尺寸滑杆：按当前比例等比缩放宽高（50%~200%） */
   on('sizeScale', 'input', e => {
     const pct = +e.target.value; F.sizePct = pct;
-    const base = F.ratioBase || (F.ratioBase = [F.w, F.h]);
+    let base = F.ratioBase || [F.w, F.h];
+    if (!(base[0] > 0 && base[1] > 0)) { const u = state.uploads.image; if (u && u.w > 0 && u.h > 0) base = [u.w, u.h]; else base = [1024, 1024]; }
     const r8 = v => Math.max(256, Math.min(4096, Math.round(v * pct / 100 / 8) * 8));
     set('w', r8(base[0])); set('h', r8(base[1]));
     const sv = $('#sizeVal'); if (sv) sv.textContent = pct + '%';
@@ -719,9 +720,16 @@ function wireForm(f) {
   });
   on('custW', 'change', syncCustom);
   on('custH', 'change', syncCustom);
-  $$('#kGrid .ratio-btn').forEach(b => b.onclick = () => {
+  $$('#kGrid .ratio-btn').forEach(b => b.onclick = async () => {
     const long = +b.dataset.long;
-    const w0 = F.ratioBase ? F.ratioBase[0] : F.w, h0 = F.ratioBase ? F.ratioBase[1] : F.h;
+    let w0 = F.ratioBase ? F.ratioBase[0] : F.w, h0 = F.ratioBase ? F.ratioBase[1] : F.h;
+    if (!(w0 > 0 && h0 > 0)) {
+      /* 「原图」比例：以输入图真实比例为基准 */
+      const u = state.uploads.image;
+      if (u && u.w > 0 && u.h > 0) { w0 = u.w; h0 = u.h; }
+      else if (u && u.dataUrl) { const d = await new Promise(res => { const im = new Image(); im.onload = () => res({ w: im.naturalWidth, h: im.naturalHeight }); im.onerror = () => res(null); im.src = u.dataUrl; }); if (d) { w0 = d.w; h0 = d.h; } }
+    }
+    w0 = w0 > 0 ? w0 : 1024; h0 = h0 > 0 ? h0 : 1024;
     const r8 = v => Math.max(256, Math.min(4096, Math.round(v / 8) * 8));
     const s = long / Math.max(w0, h0);
     let nw = r8(w0 * s), nh = r8(h0 * s);

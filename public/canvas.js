@@ -166,6 +166,20 @@ function cvApplyView() {
   const vp = $('#cvViewport');
   if (vp) { vp.style.backgroundPosition = `${CV.view.x}px ${CV.view.y}px`; vp.style.backgroundSize = `${26 * CV.view.z}px ${26 * CV.view.z}px`; }
 }
+/* 取节点输入图（上游连线输出或本节点上传）的真实像素尺寸，用于「原图」比例下快捷分辨率/滑杆基准 */
+function cvInputDims(n, slot = 'image') {
+  return new Promise(res => {
+    let u = '';
+    const l = cvLinked(n.id, slot);
+    if (l) { const s = cvNode(l.from.node); const r = (s && s.out || []).find(x => x.kind === 'image'); if (r) u = fileUrl(r); }
+    if (!u && n.uploads[slot] && n.uploads[slot].name) u = inputUrl(n.uploads[slot].name);
+    if (!u) return res(null);
+    const im = new Image();
+    im.onload = () => res({ w: im.naturalWidth, h: im.naturalHeight });
+    im.onerror = () => res(null);
+    im.src = u;
+  });
+}
 /* 对比节点：取 A/B 两张图的 url（上游连线或本节点上传） */
 function cvCmpUrls(n) {
   const get = (slot) => {
@@ -856,11 +870,16 @@ function cvSettings(n) {
   };
   if (sl) {
     let bw = 0, bh = 0;
-    const base = () => { bw = cvParam(n, 'w') || 1024; bh = cvParam(n, 'h') || 1024; };
+    const base = async () => {
+      let w = cvParam(n, 'w'), h = cvParam(n, 'h');
+      bw = 0;
+      if (!(w > 0 && h > 0)) { const d = await cvInputDims(n); if (d) { w = d.w; h = d.h; } else { w = 1024; h = 1024; } }
+      bw = w; bh = h;
+    };
     sl.addEventListener('pointerdown', base);
     sl.addEventListener('keydown', base);
     sl.addEventListener('input', () => {
-      if (!bw) base();
+      if (!bw) { bw = 1024; bh = 1024; }
       const pct = +sl.value, r8 = v => Math.max(256, Math.min(4096, Math.round(v * pct / 100 / 8) * 8));
       n.params.w = r8(bw); n.params.h = r8(bh);
       syncSizeInputs();
@@ -870,10 +889,12 @@ function cvSettings(n) {
     sl.addEventListener('change', () => { bw = 0; cvSave(); });
   }
   $$('button[data-k="__long"]', el).forEach(b => b.addEventListener('pointerdown', (e) => e.stopPropagation()));
-  $$('button[data-k="__long"]', el).forEach(b => b.onclick = (e) => {
+  $$('button[data-k="__long"]', el).forEach(b => b.onclick = async (e) => {
     e.stopPropagation();
     const long = +b.dataset.v;
-    const w0 = cvParam(n, 'w') || 1024, h0 = cvParam(n, 'h') || 1024;
+    let w0 = cvParam(n, 'w'), h0 = cvParam(n, 'h');
+    if (!(w0 > 0 && h0 > 0)) { const d = await cvInputDims(n); if (d) { w0 = d.w; h0 = d.h; } }
+    w0 = w0 > 0 ? w0 : 1024; h0 = h0 > 0 ? h0 : 1024;
     const r8 = v => Math.max(256, Math.min(4096, Math.round(v / 8) * 8));
     const s = long / Math.max(w0, h0);
     let nw = r8(w0 * s), nh = r8(h0 * s);
