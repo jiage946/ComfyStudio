@@ -221,15 +221,14 @@ function cvComposerHtml(n) {
     ? `<div class="cv-slot text link" data-slot="prompt" style="border-color:${CV_COLORS.text}" title="提示词来自上游">📝 ${srcName(pl)}</div>`
     : `<div class="cv-slot text" title="可从文本节点的 ● 拖线接入">📝 提示词</div>`;
   const ph = f.kind === 'agent_text' ? '让 Agent 写什么？如：写一段雨夜赛博朋克人像的绘图提示词…' : f.lyrics ? '描述音乐风格…' : NO_PROMPT.includes(f.kind) ? '（该功能无需提示词）' : '描述要生成的内容…';
-  const promptTa = NO_PROMPT.includes(f.kind) ? '' : `<div class="cv-cp-taw"><textarea class="cv-cp-ta" data-k="prompt" rows="3" placeholder="${esc(ph)}" ${pl ? 'disabled title="已由上游文本连线提供"' : ''}>${esc(pl ? '🔗 使用上游文本输出' : (cvParam(n, 'prompt') || ''))}</textarea><button class="cv-cp-preset" title="插入提示词预设（含负面）">📚</button></div>`;
+  const promptTa = NO_PROMPT.includes(f.kind) ? '' : `<textarea class="cv-cp-ta" data-k="prompt" rows="3" placeholder="${esc(ph)}" ${pl ? 'disabled title="已由上游文本连线提供"' : ''}>${esc(pl ? '🔗 使用上游文本输出' : (cvParam(n, 'prompt') || ''))}</textarea>`;
   return `
   <div class="cv-composer">
     ${slots.length || pl ? `<div class="cv-cp-lab">参考内容</div><div class="cv-cp-slots">${slotHtml}${promptChip}</div>` : ''}
     ${promptTa}
     <div class="cv-cp-bar">
-      ${f.models && f.models.length > 1 ? `<select class="cv-cp-model" data-k="model">${f.models.map(m => `<option value="${esc(m.v)}" ${m.v === cvParam(n, 'model') ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select>` : ''}
       ${f.kind === 'compare' ? `<span class="cv-cmp-hint">⇄ 连两张图即可对比 · ⛶ 全屏放大</span>` : `
-      ${promptTa && !pl ? `<button class="cv-cp-opt" title="用 AI 优化提示词（中英可选）">✨</button>` : ''}
+      ${promptTa && !pl ? `<button class="cv-cp-opt" title="用 AI 优化提示词（中英可选）">✨</button><button class="cv-cp-preset" title="插入提示词预设（含负面）">📚</button>` : ''}
       <button class="cv-cp-cfg">⚙️ ${esc(cvSummary(n))}</button>
       ${n.status === 'run' ? `<button class="cv-cp-stop" title="停止">⏹</button>` : `<button class="cv-cp-run" title="运行">↑</button>`}`}
     </div>
@@ -716,7 +715,7 @@ function cvPresetMenu(btn, n) {
       }
       const it = e.target.closest('.cv-pri'); if (!it) return;
       const x = list.find(y => y.id === it.dataset.id); if (!x) return;
-      const ta = btn.parentElement.querySelector('textarea');
+      const ta = (btn.closest('.cv-composer') || document).querySelector('textarea[data-k="prompt"]');
       const live = ta ? ta.value : String(cvParam(n, 'prompt') || '');
       n.params.prompt = live.trim() ? live.replace(/\s+$/, '') + '，' + x.prompt : x.prompt;
       if (x.negative) { const cn = String(n.params.negative || '').trim(); n.params.negative = cn ? cn + '，' + x.negative : x.negative; }
