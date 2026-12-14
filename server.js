@@ -2108,6 +2108,8 @@ const server = http.createServer(async (req, res) => {
         const out = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content;
         if (r.status !== 200 || !out) return send(res, 200, { ok: false, error: `大模型调用失败（${r.status}${r.json && r.json.error && r.json.error.message ? '：' + r.json.error.message : ''}）` });
         let text = String(out).trim();
+        /* 清理模型偶发泄露的模板控制符（<tool_call>、<|im_start|> 等），think 内容折叠为引用说明 */
+        text = text.replace(/<\|[^|>\n]{1,24}\|>/g, '').replace(/<\/?tool_call>/g, '').replace(/<think>\s*([\s\S]*?)\s*<\/think>/g, (m0, m1) => '\n> 💭 ' + m1.replace(/\n/g, '\n> ') + '\n').replace(/^\s+/, '').trim();
         const lookResolve = (target) => {
           const t0 = String(target || '').trim().toLowerCase();
           if (!t0) return null;

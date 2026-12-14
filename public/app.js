@@ -1684,7 +1684,7 @@ function jsonLenient(s) {
 window._apAutoBuilt = new Set();
 try { window._apAutoBuilt = new Set(JSON.parse(localStorage.getItem('apAutoDone') || '[]')); } catch { }
 const apMarkAuto = (key) => { window._apAutoBuilt.add(key); try { localStorage.setItem('apAutoDone', JSON.stringify([...window._apAutoBuilt].slice(-300))); } catch { } };
-function apCanvasHasWork(spec) { return !!spec && ((Array.isArray(spec.nodes) && spec.nodes.length > 0) || (Array.isArray(spec.remove) && spec.remove.length > 0) || (Array.isArray(spec.keep) && spec.keep.length > 0)); }
+function apCanvasHasWork(spec) { return !!spec && ((Array.isArray(spec.nodes) && spec.nodes.length > 0) || (Array.isArray(spec.remove) && spec.remove.length > 0) || (Array.isArray(spec.keep) && spec.keep.length > 0) || (Array.isArray(spec.groups) && spec.groups.length > 0)); }
 function apCanvasCardHtml(spec) {
   const name = (f) => { const t = (typeof cvFeat === 'function' && cvFeat(String(f))) ? cvFeat(String(f)).title : null; return t || String(f); };
   const key = JSON.stringify(spec);
@@ -1696,6 +1696,7 @@ function apCanvasCardHtml(spec) {
   if (rn.length) bits.push(`重命名 ${rn.reduce((s, d) => s + Object.keys(d).length, 0)} 个节点`);
   if (Array.isArray(spec.keep) && spec.keep.length) bits.push(`只保留 ${spec.keep.length} 个节点（其余全部删除）`);
   if (Array.isArray(spec.remove) && spec.remove.length) bits.push(`删除 ${spec.remove.length} 个节点：${esc(spec.remove.join('、'))}`);
+  if (Array.isArray(spec.groups) && spec.groups.length) bits.push(`整理分组：${esc(spec.groups.map(g => '「' + (g.label || '分组') + '」').join('、'))}`);
   const onlyOps = !ns.length;
   return `<div class="ap-canvas"><b>🕸 画布操作${auto ? ' · 已自动执行' : ''}</b><p>${bits.join('；')}</p><button class="ap-canvas-build" data-c="${encodeURIComponent(key)}">${auto ? '↻ 重新执行' : (onlyOps ? '▶ 应用画布操作' : (spec.autoRun ? '▶ 搭建并自动运行' : '🔧 搭建到画布'))}</button></div>`;
 }
@@ -1797,6 +1798,7 @@ async function apBuildCanvas(spec) {
     if (!g || !g.label) return;
     const members = (g.members || []).map(resolve).filter(Boolean);
     if (!members.length) return;
+    CV.groups.forEach(x => { if (x.label !== String(g.label)) x.members = (x.members || []).filter(m => !members.includes(m)); });
     const ex = (CV.groups = CV.groups || []).find(x => x.label === String(g.label));
     if (ex) ex.members = [...new Set([...ex.members, ...members])];
     else CV.groups.push({ id: 'g' + CV.seq++, label: String(g.label).slice(0, 40), members });
