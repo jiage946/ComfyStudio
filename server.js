@@ -2103,9 +2103,10 @@ const server = http.createServer(async (req, res) => {
         const r = await req2(`${base}/v1/chat/completions`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...(ap.key ? { Authorization: 'Bearer ' + ap.key } : {}) },
-          body: JSON.stringify({ model: ap.model || 'auto', messages: [{ role: 'system', content: sys }, ...apiMsgs], max_tokens: 4000, temperature: 0.8 }),
+          body: JSON.stringify({ model: ap.model || 'auto', messages: [{ role: 'system', content: sys }, ...apiMsgs], max_tokens: 8000, temperature: 0.8 }),
         }, 300000);
         const out = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content;
+        const truncated = !!(r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].finish_reason === 'length');
         if (r.status !== 200 || !out) return send(res, 200, { ok: false, error: `大模型调用失败（${r.status}${r.json && r.json.error && r.json.error.message ? '：' + r.json.error.message : ''}）` });
         let text = String(out).trim();
         /* 清理模型偶发泄露的模板控制符（<tool_call>、<|im_start|> 等），think 内容折叠为引用说明 */
@@ -2157,7 +2158,7 @@ const server = http.createServer(async (req, res) => {
             text = String(out3).trim();
           }
         } else { text = text.replace(/\u0060\u0060\u0060look[\s\S]*?\u0060\u0060\u0060/g, '').trim(); }
-        return send(res, 200, { ok: true, text, compacted: !!summary, summary });
+        return send(res, 200, { ok: true, text, compacted: !!summary, summary, truncated });
       } catch (e) { return send(res, 200, { ok: false, error: '大模型无响应：' + e.message }); }
     }
     if (p === '/api/vram' && req.method === 'POST') {

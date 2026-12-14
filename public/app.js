@@ -1715,8 +1715,10 @@ function apCanvasHtml(raw) {
   const tail = raw.slice(last);
   const open = tail.indexOf('```canvas');
   if (open !== -1 && tail.indexOf('```', open + 9) === -1) {
-    const spec = jsonLenient(tail.slice(open + 9));
+    const frag = tail.slice(open + 9);
+    const spec = jsonLenient(frag);
     if (apCanvasHasWork(spec)) return out + apPlainHtml(tail.slice(0, open)) + apCanvasCardHtml(spec);
+    if (frag.length > 80) return out + apPlainHtml(tail.slice(0, open)) + '<div class="ap-canvas"><b>🕸 画布操作</b><p>⚠️ 方案过长被截断，未能应用——回复「继续」让它补完，或把需求拆成两步</p></div>';
   }
   return out + apPlainHtml(tail);
 }
@@ -2022,6 +2024,7 @@ async function apSend() {
       const cvRe = /```canvas\s*\n?([\s\S]*?)```/g; let cm; while ((cm = cvRe.exec(r.text))) { const spec = jsonLenient(cm[1]); if (cvHasWork(spec)) { apMarkAuto(JSON.stringify(spec)); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } }
       { const open = r.text.indexOf('```canvas'); if (open !== -1 && r.text.indexOf('```', open + 9) === -1) { const spec = jsonLenient(r.text.slice(open + 9)); if (cvHasWork(spec)) { apMarkAuto(JSON.stringify(spec)); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } } }
       if (r.compacted && r.summary) { apMsgs = [{ role: 'assistant', content: r.summary, meta: true }, ...apMsgs.slice(-4)]; toast('🗜 上下文接近上限，已自动压缩早前对话', 'ok'); }
+      if (r.truncated) toast('⚠️ 这条回复太长被截断了——发送「继续」让它接着说完', 'err');
       apMsgs.push({ role: 'assistant', content: r.text });
     }
     else apMsgs.push({ role: 'assistant', content: '⚠️ ' + (r.error || '调用失败'), error: true });
