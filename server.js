@@ -2051,11 +2051,20 @@ const server = http.createServer(async (req, res) => {
               pf.push(k + '：' + String(typeof v === 'object' ? JSON.stringify(v) : v).slice(0, 1500));
             }
             if (n.uploads) for (const u of Object.values(n.uploads)) { if (u && u.name) pf.push('已上传图 ' + u.name); }
-            return n.id + '（' + (n.name ? '命名「' + n.name + '」' : '') + (f ? f.title : n.feat) + '，' + st + (pf.length ? '，' + pf.join('，') : '') + '）';
+            return n.id + '（' + (n.name ? '命名「' + n.name + '」' : '') + (f ? f.title : n.feat) + (Number.isFinite(n.x) ? '，位置(' + Math.round(n.x) + ',' + Math.round(n.y) + ')' : '') + '，' + st + (pf.length ? '，' + pf.join('，') : '') + '）';
           }).join('；');
           if (nd.length > 26000) nd = nd.slice(0, 26000) + '…（画布内容过长，此处截断）';
           const gd = (Array.isArray(cvs.groups) ? cvs.groups : []).map(g => '「' + g.label + '」含 ' + g.members.join('、')).join('；');
-          sys += '\n\n【当前画布状态】' + nd + (gd ? '。分组：' + gd : '') + '。基于已有内容继续创作时（如"让萌萌穿上…"要复用已有立绘），在 links 的 from 里直接引用上面的已有节点 id；用 groups 把相关节点框进带标题的灰色分组；已存在且仍满足需求的节点不要重复创建。';
+          let lay = '';
+          try {
+            const wl = cvs.nodes.filter(n => Number.isFinite(n.x) && Number.isFinite(n.y));
+            if (wl.length > 1) {
+              const rows = [];
+              [...wl].sort((a, b) => a.y - b.y).forEach(n => { const r = rows.find(r2 => Math.abs(r2.y - n.y) < 260); if (r) r.ns.push(n); else rows.push({ y: n.y, ns: [n] }); });
+              lay = '\n\n【画布布局】（按位置自动归行，从上到下、从左到右）' + rows.sort((a, b) => a.y - b.y).map((r, i) => `第${i + 1}行：` + r.ns.sort((a, b) => a.x - b.x).map(n => `${n.id}(x=${Math.round(n.x)},y=${Math.round(n.y)})`).join(' → ')).join('；');
+            }
+          } catch { }
+          sys += '\n\n【当前画布状态】' + nd + (gd ? '。分组：' + gd : '') + lay + '。【画布布局】让你"看见"版面：同一行节点 y 值相差一两百以上、或同列 x 参差，就是没排齐，用 align 修正；判断"是否合理/是否对齐/摆放"类问题先读布局，不要说你看不到。基于已有内容继续创作时（如"让萌萌穿上…"要复用已有立绘），在 links 的 from 里直接引用上面的已有节点 id；用 groups 把相关节点框进带标题的灰色分组；已存在且仍满足需求的节点不要重复创建。';
         }
       } catch { }
       try {
