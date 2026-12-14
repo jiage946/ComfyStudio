@@ -2103,7 +2103,7 @@ const server = http.createServer(async (req, res) => {
         const r = await req2(`${base}/v1/chat/completions`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...(ap.key ? { Authorization: 'Bearer ' + ap.key } : {}) },
-          body: JSON.stringify({ model: ap.model || 'auto', messages: [{ role: 'system', content: sys }, ...apiMsgs], max_tokens: 8000, temperature: 0.8 }),
+          body: JSON.stringify({ model: ap.model || 'auto', messages: [{ role: 'system', content: sys }, ...apiMsgs], temperature: 0.8 }),
         }, 300000);
         const out = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content;
         const truncated = !!(r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].finish_reason === 'length');
@@ -2151,7 +2151,7 @@ const server = http.createServer(async (req, res) => {
             parts[0] = { type: 'text', text: `【系统】${nOk ? '已附上 ' + nOk + ' 张图片，请基于图片真实内容回答用户的问题，不要再输出 look 块。' : '未取到图片，请如实说明并正常回答，不要再输出 look 块。'}` };
             convo.push({ role: 'assistant', content: text });
             convo.push({ role: 'user', content: parts });
-            const r3 = await req2(`${base}/v1/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(ap.key ? { Authorization: 'Bearer ' + ap.key } : {}) }, body: JSON.stringify({ model: ap.model || 'auto', messages: convo, max_tokens: 4000, temperature: 0.8 }) }, 300000);
+            const r3 = await req2(`${base}/v1/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(ap.key ? { Authorization: 'Bearer ' + ap.key } : {}) }, body: JSON.stringify({ model: ap.model || 'auto', messages: convo, temperature: 0.8 }) }, 300000);
             const out3 = r3.json && r3.json.choices && r3.json.choices[0] && r3.json.choices[0].message && r3.json.choices[0].message.content;
             log(`look: 二轮 status=${r3.status} out=${!!out3} ${r3.status !== 200 ? JSON.stringify(r3.json && r3.json.error || r3.status).slice(0, 200) : ''}`);
             if (r3.status !== 200 || !out3) break;
@@ -2378,7 +2378,7 @@ const server = http.createServer(async (req, res) => {
         : "You are an AI image-prompt engineer. Rewrite the user's description into a high-quality English image-generation prompt: keep every intent and proper noun, enrich subject details, art style, medium, lighting, composition and quality tags; 80-160 words, a natural opening sentence followed by comma-separated phrases. Output ONLY the prompt text, no explanations, no quotes.";
       try {
         const base2 = normBase(ap2.url);
-        const r2 = await req2(`${base2}/v1/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(ap2.key ? { Authorization: 'Bearer ' + ap2.key } : {}) }, body: JSON.stringify({ model: ap2.model || 'auto', messages: [{ role: 'system', content: sysT }, { role: 'user', content: input.slice(0, 2000) }], max_tokens: 1400, temperature: 0.7, chat_template_kwargs: { thinking: false } }) }, 90000);
+        const r2 = await req2(`${base2}/v1/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(ap2.key ? { Authorization: 'Bearer ' + ap2.key } : {}) }, body: JSON.stringify({ model: ap2.model || 'auto', messages: [{ role: 'system', content: sysT }, { role: 'user', content: input.slice(0, 2000) }], temperature: 0.7, chat_template_kwargs: { thinking: false } }) }, 90000);
         const msg2 = r2.json && r2.json.choices && r2.json.choices[0] && r2.json.choices[0].message;
         let out2 = msg2 && String(msg2.content || '').trim();
         if (r2.status !== 200 || !out2) return send(res, 200, { ok: false, error: '模型无响应，请重试一次' });
