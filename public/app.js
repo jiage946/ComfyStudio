@@ -1684,7 +1684,8 @@ function jsonLenient(s) {
 window._apAutoBuilt = new Set();
 try { window._apAutoBuilt = new Set(JSON.parse(localStorage.getItem('apAutoDone') || '[]')); } catch { }
 const apMarkAuto = (key) => { window._apAutoBuilt.add(key); try { localStorage.setItem('apAutoDone', JSON.stringify([...window._apAutoBuilt].slice(-300))); } catch { } };
-function apCanvasHasWork(spec) { return !!spec && ((Array.isArray(spec.nodes) && spec.nodes.length > 0) || (Array.isArray(spec.remove) && spec.remove.length > 0) || (Array.isArray(spec.keep) && spec.keep.length > 0) || (Array.isArray(spec.groups) && spec.groups.length > 0)); }
+function apCanvasHasWork(spec) { return !!spec && ((Array.isArray(spec.nodes) && spec.nodes.length > 0) || (Array.isArray(spec.remove) && spec.remove.length > 0) || (Array.isArray(spec.keep) && spec.keep.length > 0) || (Array.isArray(spec.groups) && spec.groups.length > 0) || !!(spec.align && typeof spec.align === 'object')); }
+const a_mode = (spec) => ({ row: '横排', col: '竖排', grid: '网格' })[String((spec.align || {}).mode)] || '网格';
 function apCanvasCardHtml(spec) {
   const name = (f) => { const t = (typeof cvFeat === 'function' && cvFeat(String(f))) ? cvFeat(String(f)).title : null; return t || String(f); };
   const key = JSON.stringify(spec);
@@ -1697,6 +1698,7 @@ function apCanvasCardHtml(spec) {
   if (Array.isArray(spec.keep) && spec.keep.length) bits.push(`只保留 ${spec.keep.length} 个节点（其余全部删除）`);
   if (Array.isArray(spec.remove) && spec.remove.length) bits.push(`删除 ${spec.remove.length} 个节点：${esc(spec.remove.join('、'))}`);
   if (Array.isArray(spec.groups) && spec.groups.length) bits.push(`整理分组：${esc(spec.groups.map(g => '「' + (g.label || '分组') + '」').join('、'))}`);
+  if (spec.align && typeof spec.align === 'object') bits.push(`对${a_mode(spec)}排布节点`);
   const onlyOps = !ns.length;
   return `<div class="ap-canvas"><b>🕸 画布操作${auto ? ' · 已自动执行' : ''}</b><p>${bits.join('；')}</p><button class="ap-canvas-build" data-c="${encodeURIComponent(key)}">${auto ? '↻ 重新执行' : (onlyOps ? '▶ 应用画布操作' : (spec.autoRun ? '▶ 搭建并自动运行' : '🔧 搭建到画布'))}</button></div>`;
 }
@@ -1748,9 +1750,9 @@ async function apBuildCanvas(spec) {
     }
     return p;
   };
-  const ups = (Array.isArray(spec.nodes) ? spec.nodes : []).filter(d => d && d.id && !d.feat && cvNode(String(d.id)) && ((d.params && typeof d.params === 'object') || typeof d.name === 'string' || (typeof d.content === 'string' && d.content.trim())));
+  const ups = (Array.isArray(spec.nodes) ? spec.nodes : []).filter(d => d && d.id && !d.feat && cvNode(String(d.id)) && ((d.params && typeof d.params === 'object') || typeof d.name === 'string' || (typeof d.content === 'string' && d.content.trim()) || Number.isFinite(+d.x) || Number.isFinite(+d.y)));
   const updatedIds = [];
-  ups.forEach(d => { const n = cvNode(String(d.id)); if (d.params && typeof d.params === 'object') { n.params = { ...(n.params || {}), ...cvRatioParams(n.feat, d.params) }; updatedIds.push(String(d.id)); } if (typeof d.content === 'string' && d.content.trim()) { n.out = [{ kind: 'text', content: String(d.content) }]; n.params = { ...(n.params || {}), content: String(d.content) }; n.status = 'done'; updatedIds.push(String(d.id)); } if (typeof d.name === 'string') n.name = String(d.name).trim().slice(0, 24); });
+  ups.forEach(d => { const n = cvNode(String(d.id)); if (d.params && typeof d.params === 'object') { n.params = { ...(n.params || {}), ...cvRatioParams(n.feat, d.params) }; updatedIds.push(String(d.id)); } if (typeof d.content === 'string' && d.content.trim()) { n.out = [{ kind: 'text', content: String(d.content) }]; n.params = { ...(n.params || {}), content: String(d.content) }; n.status = 'done'; updatedIds.push(String(d.id)); } if (typeof d.name === 'string') n.name = String(d.name).trim().slice(0, 24); if (Number.isFinite(+d.x)) n.x = Math.round(+d.x); if (Number.isFinite(+d.y)) n.y = Math.round(+d.y); });
   const renames = [];
   (Array.isArray(spec.nodes) ? spec.nodes : []).forEach(d => {
     if (!d || typeof d !== 'object' || d.id || d.feat) return;
@@ -1758,7 +1760,7 @@ async function apBuildCanvas(spec) {
   });
   renames.forEach(([id, nm]) => { cvNode(id).name = nm; });
   const defs = (Array.isArray(spec.nodes) ? spec.nodes : []).filter(n => n && n.id && typeof cvFeat === 'function' && cvFeat(String(n.feat)));
-  if (!defs.length && !ups.length && !renames.length && !(Array.isArray(spec.remove) && spec.remove.length) && !(Array.isArray(spec.keep) && spec.keep.length)) return toast('方案里没有可用的节点', 'err');
+  if (!defs.length && !ups.length && !renames.length && !spec.align && !(Array.isArray(spec.remove) && spec.remove.length) && !(Array.isArray(spec.keep) && spec.keep.length)) return toast('方案里没有可用的节点', 'err');
   const lks = (Array.isArray(spec.links) ? spec.links : []).filter(l => l && l.from && l.to && l.from !== l.to);
   const dep = {}; defs.forEach(d => { dep[d.id] = 0; });
   for (let i = 0; i < defs.length; i++) { let ch = false; lks.forEach(l => { if (dep[l.from] !== undefined && dep[l.to] !== undefined && dep[l.to] < dep[l.from] + 1) { dep[l.to] = dep[l.from] + 1; ch = true; } }); if (!ch) break; }
@@ -1803,11 +1805,29 @@ async function apBuildCanvas(spec) {
     if (ex) ex.members = [...new Set([...ex.members, ...members])];
     else CV.groups.push({ id: 'g' + CV.seq++, label: String(g.label).slice(0, 40), members });
   });
+  let alignedN = 0;
+  if (spec.align && typeof spec.align === 'object') {
+    const a = spec.align;
+    let ids = Array.isArray(a.ids) ? a.ids.map(String) : [];
+    if (a.group) { const g = (CV.groups || []).find(x => x.label === String(a.group)); if (g) ids = [...new Set([...ids, ...(g.members || [])])]; }
+    const ns = ids.map(id => cvNode(id)).filter(Boolean);
+    if (ns.length > 1) {
+      const mode = ['row', 'col'].includes(a.mode) ? a.mode : 'grid';
+      const gap = Math.max(20, Math.min(400, +a.gap || 70));
+      const dim = (n) => { const el = document.querySelector('.cv-node[data-id="' + n.id + '"]'); return [el && el.offsetWidth ? el.offsetWidth : 320, el && el.offsetHeight ? el.offsetHeight : 420]; };
+      ns.forEach(n => { const [w, h] = dim(n); n._aw = w; n._ah = h; });
+      const x0 = Math.min(...ns.map(n => n.x)), y0 = Math.min(...ns.map(n => n.y));
+      if (mode === 'row') { let cx = x0; [...ns].sort((p, q) => p.x - q.x || p.y - q.y).forEach(n => { n.x = Math.round(cx); n.y = Math.round(y0); cx += n._aw + gap; }); }
+      else if (mode === 'col') { let cy = y0; [...ns].sort((p, q) => p.y - q.y || p.x - q.x).forEach(n => { n.x = Math.round(x0); n.y = Math.round(cy); cy += n._ah + gap; }); }
+      else { const cols = Math.max(1, Math.ceil(Math.sqrt(ns.length))); const cellW = Math.max(...ns.map(n => n._aw)) + gap, cellH = Math.max(...ns.map(n => n._ah)) + gap; [...ns].sort((p, q) => (p.y - q.y) || (p.x - q.x)).forEach((n, i) => { n.x = Math.round(x0 + (i % cols) * cellW); n.y = Math.round(y0 + Math.floor(i / cols) * cellH); }); }
+      alignedN = ns.length;
+    }
+  }
   clearTimeout(CV.saveTimer);
   try { await api('/api/canvas' + cvProjQ(), { method: 'POST', body: JSON.stringify({ nodes: CV.nodes, links: CV.links, groups: CV.groups, view: CV.view, seq: CV.seq }) }); } catch { }
   if (location.hash.startsWith('#/canvas')) { cvRenderNodes(); cvRenderDock(); }
   else location.hash = '#/canvas';
-  toast(defs.length ? `已搭建 ${defs.length} 个节点 · ${linked} 条连线 ✓` : '画布已更新 ✓', 'ok');
+  toast(defs.length ? `已搭建 ${defs.length} 个节点 · ${linked} 条连线 ✓` : (alignedN ? `已对齐排布 ${alignedN} 个节点 ✓` : '画布已更新 ✓'), 'ok');
   setTimeout(() => { if (CV.alive) { cvRenderNodes(); cvRenderGroups(); cvFitView(order.length ? order : null); } }, 450);
   if (spec.autoRun) {
     await new Promise(r => setTimeout(r, 1200));
