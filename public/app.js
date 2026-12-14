@@ -1747,9 +1747,9 @@ async function apBuildCanvas(spec) {
     }
     return p;
   };
-  const ups = (Array.isArray(spec.nodes) ? spec.nodes : []).filter(d => d && d.id && !d.feat && cvNode(String(d.id)) && ((d.params && typeof d.params === 'object') || typeof d.name === 'string'));
+  const ups = (Array.isArray(spec.nodes) ? spec.nodes : []).filter(d => d && d.id && !d.feat && cvNode(String(d.id)) && ((d.params && typeof d.params === 'object') || typeof d.name === 'string' || (typeof d.content === 'string' && d.content.trim())));
   const updatedIds = [];
-  ups.forEach(d => { const n = cvNode(String(d.id)); if (d.params && typeof d.params === 'object') { n.params = { ...(n.params || {}), ...cvRatioParams(n.feat, d.params) }; updatedIds.push(String(d.id)); } if (typeof d.name === 'string') n.name = String(d.name).trim().slice(0, 24); });
+  ups.forEach(d => { const n = cvNode(String(d.id)); if (d.params && typeof d.params === 'object') { n.params = { ...(n.params || {}), ...cvRatioParams(n.feat, d.params) }; updatedIds.push(String(d.id)); } if (typeof d.content === 'string' && d.content.trim()) { n.out = [{ kind: 'text', content: String(d.content) }]; n.params = { ...(n.params || {}), content: String(d.content) }; n.status = 'done'; updatedIds.push(String(d.id)); } if (typeof d.name === 'string') n.name = String(d.name).trim().slice(0, 24); });
   const renames = [];
   (Array.isArray(spec.nodes) ? spec.nodes : []).forEach(d => {
     if (!d || typeof d !== 'object' || d.id || d.feat) return;

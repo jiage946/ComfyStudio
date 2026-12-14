@@ -2032,7 +2032,7 @@ const server = http.createServer(async (req, res) => {
       const chatProj = loadProjects().projects.find(x => x.id === String(body?.canvasId || '')) || curProject();
       sys += '\n\n【画布操作】你的核心定位：用户和你聊天，你把 TA 的需求通过画布实现出来。当用户表达任何创作/生成需求（要图、海报、立绘、视频、音乐、配音、3D、放大修图、去背景、写提示词、写资料文案等），优先直接给出画布方案把需求做出来，而不是只回一段文字提示词；需要产出实际内容时加 "autoRun":true 自动运行出结果。只有闲聊、咨询、答疑才用纯文字回复。输出方案时：'
         + '输出一个 ```canvas 代码块，内容为 JSON：{"nodes":[{"id":"a","feat":"_agent_text"},{"id":"b","feat":"sdxl-real"}],"links":[{"from":"a","to":"b"}]}。id 是块内自定义短引用；feat 必须从下面的可用节点 id 中选；links 表示数据流上游→下游（文本输出自动接对方的提示词端口、图片输出自动接图像端口，也可显式加 "slot":"prompt|image|video|audio"）。节点可加 "params":{"prompt":"…"} 预填提示词或对 Agent 文本节点的指令；Agent 文本节点也可直接用 "content":"…" 放入成品文字（视为已完成，不再运行）。用 "groups":[{"label":"萌萌","members":["a","b"]}] 把成员节点框进带标题的灰色分组框（同名分组自动并入）。带 🔒 的分组是用户锁定的：keep/remove 清理会自动保留它们及其组内节点，你无法删除锁定分组或锁定分组内的节点，遇到此类需求时提示用户先在画布上解锁。为某个主题（如一个IP、一个衣柜）创建一组相关节点时，默认用该主题名建分组把它们框起来。如果只是想放一段文案配一张图，可以不连线，把绘图提示词直接写进绘图节点的 params.prompt。铁律：你自己就能写好所有内容——新建的生图/视频/音乐/配音等生成节点一律【不要】用 links 接文本类节点的上游，必须把你写好的完整最终提示词直接写进它的 "params.prompt"（把角色资料、风格、构图全部融进去，是成品提示词不是指令）；角色资料、文案等成品直接写进 Agent 文本节点的 "content"。文本节点→生成节点的连线禁止使用（上游文本经常不是可直接出图的提示词）。links 只用于：图片/视频/音频等媒体数据的真实流转（如 上传图→编辑节点、生成图→放大节点），或用户明确说要保留一条可反复重生成的流水线。'
-        + '当用户的意图是"直接帮我把内容生成出来"（例如创建一个IP并生成立绘和资料、生成一组图），在顶层加 "autoRun":true，搭建后前端会自动按数据流顺序运行所有节点（生成节点会直接用它 params 里已填好的提示词出图；Agent 文本节点用 content 直接展示成品文字，不运行、不接线）。前端会自动搭建到画布并按数据流分层、按类别分组排列（autoRun 时还会自动运行出结果），remove/keep 等画布操作同样会被立即自动执行。你对画布的操作永远直接生效，任何情况下都不要询问用户"是否应用/要不要搭建/确认吗"，也不要让用户点击，输出方案即完成。你不需要给坐标。输出后用一两句话说明做了什么。canvas / wf / wfask 代码块内的 JSON 一律单行紧凑输出（不要换行缩进），确保代码块完整闭合。你对画布有完全控制权：顶层 "remove":["n26","n27"] 删除这些已有节点；用户说"其他的都删掉/只保留某某"时用顶层 "keep":["要保留的id",...]（画布上其余节点会全部删除）——这比列举 remove 可靠，必须用 keep，不要自己猜要删的 id；nodes 条目只写 {"id":"已有节点id","params":{...}}（不带 feat）表示修改该已有节点的参数；给已有节点改名用 {"id":"已有节点id","name":"新名字"}，新建节点也可以带 "name"（如"角色资料""立绘提示词"，2-10 个字，帮用户看懂画布）；params 可用键：prompt、negative、ratio（如 "9:16"，改宽高比/竖版/横版就用它）、w 与 h（输出像素尺寸，成对给，如 "w":2048,"h":1152；参考：1K 正方形 1024×1024，2K 横版 2048×1152，2K 竖版 1152×2048，4K 同比例翻倍；用户说 2K/4K/高清/大图为的就是改 w、h，不要说没有这个参数）、mp（分辨率档位 MP 数值，见【节点参数】的 分辨率MP）、steps、cfg、model（v 值）、lora（v 值）——各节点支持的取值见【节点参数】。你能在【当前画布状态】里读到每个节点当前的尺寸、比例、负面提示词等真实参数，回答尺寸问题前先读它，不要猜。修改已有节点参数后想立刻用新参数重新出图：照常给 {"id":...,"params":{...}} 并在顶层加 "autoRun":true，被改参的节点会自动重新运行（不必新建节点强跑）。用户要求删除/清理/不要某些节点时直接用 remove 返回方案，不要说你无法操作画布。用户要改比例、步数、CFG、换模型、加 LoRA 时用 update/remove/params 精确调整，不要重复新建节点。可用节点：' + cvNodesDesc + '\n\n【节点参数】（ratio/steps/cfg/model/lora 只能使用下列列出的取值，model/lora 用 = 号前的 v 值）：\n' + wfParamLines;
+        + '当用户的意图是"直接帮我把内容生成出来"（例如创建一个IP并生成立绘和资料、生成一组图），在顶层加 "autoRun":true，搭建后前端会自动按数据流顺序运行所有节点（生成节点会直接用它 params 里已填好的提示词出图；Agent 文本节点用 content 直接展示成品文字，不运行、不接线）。前端会自动搭建到画布并按数据流分层、按类别分组排列（autoRun 时还会自动运行出结果），remove/keep 等画布操作同样会被立即自动执行。你对画布的操作永远直接生效，任何情况下都不要询问用户"是否应用/要不要搭建/确认吗"，也不要让用户点击，输出方案即完成。你不需要给坐标。输出后用一两句话说明做了什么。canvas / wf / wfask 代码块内的 JSON 一律单行紧凑输出（不要换行缩进），确保代码块完整闭合。你对画布有完全控制权：顶层 "remove":["n26","n27"] 删除这些已有节点；用户说"其他的都删掉/只保留某某"时用顶层 "keep":["要保留的id",...]（画布上其余节点会全部删除）——这比列举 remove 可靠，必须用 keep，不要自己猜要删的 id；nodes 条目只写 {"id":"已有节点id","params":{...}}（不带 feat）表示修改该已有节点的参数；给已有节点改名用 {"id":"已有节点id","name":"新名字"}，新建节点也可以带 "name"（如"角色资料""立绘提示词"，2-10 个字，帮用户看懂画布）；params 可用键：prompt、negative、ratio（如 "9:16"，改宽高比/竖版/横版就用它）、w 与 h（输出像素尺寸，成对给，如 "w":2048,"h":1152；参考：1K 正方形 1024×1024，2K 横版 2048×1152，2K 竖版 1152×2048，4K 同比例翻倍；用户说 2K/4K/高清/大图为的就是改 w、h，不要说没有这个参数）、mp（分辨率档位 MP 数值，见【节点参数】的 分辨率MP）、steps、cfg、model（v 值）、lora（v 值）——各节点支持的取值见【节点参数】。【当前画布状态】给出的是每个节点的完整真实快照：全部参数设置（prompt、negative、尺寸及任何其它设置项，含未来新增的节点类型）与文本节点的完整输出内容——回答任何关于画布内容的问题前先读它，一律以它为准，不要凭对话记忆猜。修改 Agent 文本节点输出的成品文字用 {"id":"节点id","content":"新的完整文本"}（content 会直接替换它显示的文字，不是改参数）。修改已有节点参数后想立刻用新参数重新出图：照常给 {"id":...,"params":{...}} 并在顶层加 "autoRun":true，被改参的节点会自动重新运行（不必新建节点强跑）。用户要求删除/清理/不要某些节点时直接用 remove 返回方案，不要说你无法操作画布。用户要改比例、步数、CFG、换模型、加 LoRA 时用 update/remove/params 精确调整，不要重复新建节点。可用节点：' + cvNodesDesc + '\n\n【节点参数】（ratio/steps/cfg/model/lora 只能使用下列列出的取值，model/lora 用 = 号前的 v 值）：\n' + wfParamLines;
       try {
         const cvs = loadCanvas(chatProj.id);
         if (cvs && Array.isArray(cvs.nodes) && cvs.nodes.length) {
@@ -2040,23 +2040,20 @@ const server = http.createServer(async (req, res) => {
             const f = FEATURES.find(x => x.id === n.feat) || (n.feat === '_agent_text' ? { title: 'Agent文本' } : null);
             const o = (n.out || [])[0];
             let st = '空';
-            if (o && o.kind === 'text') st = '已有文本「' + String(o.content || '').replace(/\s+/g, ' ').slice(0, 40) + '」';
+            if (o && o.kind === 'text') st = '输出的完整文本：「' + String(o.content || '').slice(0, 1200) + '」';
             else if (o && o.kind === 'image') st = '已生成图片';
             else if (o && o.kind === 'video') st = '已生成视频';
             else if (o) st = '已有' + o.kind + '输出';
+            /* 通用参数快照：任何节点的任何设置项（含未来新增功能）全量给出，不再白名单 */
             const pf = [];
-            if (n.params) {
-              if (n.params.ar) pf.push('比例 ' + n.params.ar);
-              if (n.params.w) pf.push('尺寸 ' + n.params.w + '×' + n.params.h);
-              if (n.params.mp) pf.push('分辨率档 ' + n.params.mp + 'MP');
-              if (n.params.steps) pf.push('steps ' + n.params.steps);
-              if (n.params.cfg !== undefined && n.params.cfg !== null) pf.push('CFG ' + n.params.cfg);
-              if (n.params.model) pf.push('模型 ' + String(n.params.model).split('/').pop());
-              if (n.params.lora) pf.push('LoRA ' + String(n.params.lora).split('/').pop());
-              if (n.params.negative) pf.push('负面「' + String(n.params.negative).replace(/\s+/g, ' ').slice(0, 30) + '」');
+            if (n.params) for (const [k, v] of Object.entries(n.params)) {
+              if (v === undefined || v === null || v === '' || typeof v === 'boolean' && !v) continue;
+              pf.push(k + '：' + String(typeof v === 'object' ? JSON.stringify(v) : v).slice(0, 1500));
             }
+            if (n.uploads) for (const u of Object.values(n.uploads)) { if (u && u.name) pf.push('已上传图 ' + u.name); }
             return n.id + '（' + (n.name ? '命名「' + n.name + '」' : '') + (f ? f.title : n.feat) + '，' + st + (pf.length ? '，' + pf.join('，') : '') + '）';
           }).join('；');
+          if (nd.length > 26000) nd = nd.slice(0, 26000) + '…（画布内容过长，此处截断）';
           const gd = (Array.isArray(cvs.groups) ? cvs.groups : []).map(g => '「' + g.label + '」含 ' + g.members.join('、')).join('；');
           sys += '\n\n【当前画布状态】' + nd + (gd ? '。分组：' + gd : '') + '。基于已有内容继续创作时（如"让萌萌穿上…"要复用已有立绘），在 links 的 from 里直接引用上面的已有节点 id；用 groups 把相关节点框进带标题的灰色分组；已存在且仍满足需求的节点不要重复创建。';
         }
