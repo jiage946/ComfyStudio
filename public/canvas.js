@@ -221,7 +221,7 @@ function cvComposerHtml(n) {
     ? `<div class="cv-slot text link" data-slot="prompt" style="border-color:${CV_COLORS.text}" title="提示词来自上游">📝 ${srcName(pl)}</div>`
     : `<div class="cv-slot text" title="可从文本节点的 ● 拖线接入">📝 提示词</div>`;
   const ph = f.kind === 'agent_text' ? '让 Agent 写什么？如：写一段雨夜赛博朋克人像的绘图提示词…' : f.lyrics ? '描述音乐风格…' : NO_PROMPT.includes(f.kind) ? '（该功能无需提示词）' : '描述要生成的内容…';
-  const promptTa = NO_PROMPT.includes(f.kind) ? '' : `<textarea class="cv-cp-ta" data-k="prompt" rows="3" placeholder="${esc(ph)}" ${pl ? 'disabled title="已由上游文本连线提供"' : ''}>${esc(pl ? '🔗 使用上游文本输出' : (cvParam(n, 'prompt') || ''))}</textarea>`;
+  const promptTa = NO_PROMPT.includes(f.kind) ? '' : `<div class="cv-cp-taw"><textarea class="cv-cp-ta" data-k="prompt" rows="3" placeholder="${esc(ph)}" ${pl ? 'disabled title="已由上游文本连线提供"' : ''}>${esc(pl ? '🔗 使用上游文本输出' : (cvParam(n, 'prompt') || ''))}</textarea><button class="cv-cp-preset" title="插入提示词预设（含负面）">📚</button></div>`;
   return `
   <div class="cv-composer">
     ${slots.length || pl ? `<div class="cv-cp-lab">参考内容</div><div class="cv-cp-slots">${slotHtml}${promptChip}</div>` : ''}
@@ -694,6 +694,39 @@ function cvBindNode(el, n) {
     if (b.dataset.t === 'dl') { const prim = cvPrimary(n); const r = prim && n.out.find(x => x.kind === prim); if (r) dlResult(r); }
   }));
 }
+function cvPresetMenu(btn, n) {
+  document.querySelector('.cv-prmenu')?.remove();
+  api('/api/presets').then((r) => {
+    const list = r.presets || [];
+    const m = document.createElement('div');
+    m.className = 'cv-prmenu';
+    m.innerHTML = (list.length ? list.map(x => `<div class="cv-pri" data-id="${x.id}" title="${esc(x.prompt)}&#10;${x.negative ? '负面：' + esc(x.negative) : ''}"><b>${esc(x.name)}</b><small>${esc(x.prompt.slice(0, 42))}${x.negative ? ' <em>+负面</em>' : ''}</small><i class="cv-prix" data-del="${x.id}" title="删除预设">✕</i></div>`).join('') : '<div class="cv-pk-empty">还没有预设：在作品详情的提示词旁点「📌 预设」即可保存</div>');
+    document.body.appendChild(m);
+    const br = btn.getBoundingClientRect();
+    const mw = 300, mh = Math.min(320, m.scrollHeight + 8);
+    m.style.left = Math.max(8, Math.min(br.right - mw, innerWidth - mw - 8)) + 'px';
+    m.style.top = Math.max(8, Math.min(br.top - 6 - 0, innerHeight - mh - 8)) + 'px';
+    m.style.transform = 'translateY(-100%)';
+    m.addEventListener('click', (e) => {
+      const del = e.target.closest('.cv-prix');
+      if (del) {
+        e.stopPropagation();
+        api('/api/presets?id=' + encodeURIComponent(del.dataset.del), { method: 'DELETE' }).then(() => { const it = del.closest('.cv-pri'); if (it) it.remove(); });
+        return;
+      }
+      const it = e.target.closest('.cv-pri'); if (!it) return;
+      const x = list.find(y => y.id === it.dataset.id); if (!x) return;
+      const ta = btn.parentElement.querySelector('textarea');
+      const live = ta ? ta.value : String(cvParam(n, 'prompt') || '');
+      n.params.prompt = live.trim() ? live.replace(/\s+$/, '') + '，' + x.prompt : x.prompt;
+      if (x.negative) { const cn = String(n.params.negative || '').trim(); n.params.negative = cn ? cn + '，' + x.negative : x.negative; }
+      cvSave(); cvRenderDock(); m.remove();
+      toast('已插入预设' + (x.negative ? '（含负面提示词）' : ''), 'ok');
+    });
+    const off = (e2) => { if (!e2.target.closest('.cv-prmenu') && e2.target !== btn) { m.remove(); document.removeEventListener('pointerdown', off, true); } };
+    setTimeout(() => document.addEventListener('pointerdown', off, true), 0);
+  }).catch(() => toast('预设加载失败', 'err'));
+}
 function cvCopyNode() {
   const n = cvNode(CV.sel); if (!n) return;
   CV.clip = { feat: n.feat, name: n.name || '', params: JSON.parse(JSON.stringify(n.params || {})), uploads: JSON.parse(JSON.stringify(n.uploads || {})) };
@@ -735,6 +768,7 @@ function cvRenderDock() {
   el.querySelector('.cv-cp-stop')?.addEventListener('click', () => cvStop(n));
   el.querySelector('.cv-cp-cfg')?.addEventListener('click', () => cvSettings(cvSettingsToggle(n)));
   el.querySelector('.cv-cp-ta')?.addEventListener('change', (e) => { n.params.prompt = e.target.value; cvSave(); });
+  el.querySelector('.cv-cp-preset')?.addEventListener('click', (e) => { e.stopPropagation(); cvPresetMenu(e.currentTarget, n); });
   el.querySelector('select[data-k="model"]')?.addEventListener('change', (e) => { n.params.model = e.target.value; cvSave(); cvRenderOne(n); });
   $$('.cv-slot.add', el).forEach(sl => sl.addEventListener('click', () => {
     const type = sl.dataset.type;

@@ -1160,7 +1160,7 @@ function openLightbox({ results, idx, feature, params, entry }) {
     const p = params || {};
     $('#lbMeta').innerHTML = `
       <h4>${esc(feature?.title || '')}</h4>
-      ${p.prompt ? `<div class="kv"><b>提示词<button class="lb-ppcopy" title="复制提示词">📋 复制</button></b>${esc(p.prompt)}</div>` : ''}
+      ${p.prompt ? `<div class="kv"><b>提示词<button class="lb-ppcopy" title="复制提示词">📋 复制</button><button class="lb-ppsave" title="把这条提示词（含负面）存为预设，画布提示词框点 📚 快速填入">📌 预设</button></b>${esc(p.prompt)}</div>` : ''}
       ${p.model ? `<div class="kv"><b>模型</b>${esc(String(p.model).split('/').pop())}</div>` : ''}
       ${p.lora ? `<div class="kv"><b>LoRA</b>${esc(String(p.lora).split('/').pop())}</div>` : ''}
       ${p.size ? `<div class="kv"><b>尺寸</b>${esc(p.size)}</div>` : (p.w ? `<div class="kv"><b>尺寸</b>${p.w}×${p.h}</div>` : '')}
@@ -1207,6 +1207,16 @@ function openLightbox({ results, idx, feature, params, entry }) {
       closeLb();
       location.hash = '/f/' + feature.id;
       toast('参数已回填（图片需重新上传）', 'ok');
+    };
+    /* 存为提示词预设 */
+    const pps = $('#lbMeta .lb-ppsave');
+    if (pps) pps.onclick = () => {
+      const name = window.prompt('预设名称', String(p.prompt || '').replace(/\s+/g, ' ').trim().slice(0, 18));
+      if (!name) return;
+      api('/api/presets', { method: 'POST', body: JSON.stringify({ name: name.trim(), prompt: p.prompt, negative: p.negative || '' }) }).then((r) => {
+        if (r.ok) toast(r.dup ? '相同的预设已存在' : `已保存预设「${name.trim()}」${p.negative ? '（含负面提示词）' : ''}——画布提示词框点 📚 填入`, 'ok');
+        else toast(r.error || '保存失败', 'err');
+      });
     };
     /* 复制提示词 */
     const ppc = $('#lbMeta .lb-ppcopy');

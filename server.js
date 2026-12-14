@@ -1627,6 +1627,16 @@ function saveFavorites() {
     .catch(e => log('favorites save fail', e.message));
 }
 
+/* ============================================================ 提示词预设 */
+const PRESET_FILE = path.join(DATA_DIR, 'presets.json');
+let presets = [];
+try { const f = JSON.parse(fs.readFileSync(PRESET_FILE, 'utf8')); if (Array.isArray(f)) presets = f; } catch { /* first run */ }
+function savePresets() {
+  fsp.mkdir(DATA_DIR, { recursive: true })
+    .then(() => fsp.writeFile(PRESET_FILE, JSON.stringify(presets)))
+    .catch(e => log('presets save fail', e.message));
+}
+
 /* ============================================================ 历史存储 */
 let history = [];
 let hSaveTimer = null;
@@ -1705,6 +1715,7 @@ function saveCanvas(data, id) {
 }
 function summarizeParams(f, p) {
   const s = { prompt: (p.prompt || '').slice(0, 4000), model: p.model, steps: p.steps, cfg: p.cfg, lora: p.lora || null };
+  if (p.negative) s.negative = String(p.negative).slice(0, 4000);
   if (p.w) s.size = `${p.w}x${p.h}`;
   if (p.frames) s.frames = p.frames;
   if (p.scale) s.scale = p.scale;
@@ -1812,6 +1823,30 @@ const server = http.createServer(async (req, res) => {
       if (!b.on && i >= 0) favorites.splice(i, 1);
       saveFavorites();
       return send(res, 200, { ok: true, favorites });
+    }
+    if (p === '/api/presets' && req.method === 'GET') {
+      return send(res, 200, { ok: true, presets });
+    }
+    if (p === '/api/presets' && req.method === 'POST') {
+      const b = await readBody(req);
+      const name = String(b.name || '').trim().slice(0, 40);
+      const prompt = String(b.prompt || '').trim().slice(0, 8000);
+      const negative = String(b.negative || '').trim().slice(0, 4000);
+      if (!name || !prompt) return send(res, 400, { ok: false, error: '预设需要名称和提示词' });
+      const dup = presets.find(x => x.prompt === prompt && x.name === name);
+      if (dup) return send(res, 200, { ok: true, preset: dup, dup: true });
+      const item = { id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, prompt, negative, created: now() };
+      presets.unshift(item);
+      if (presets.length > 100) presets = presets.slice(0, 100);
+      savePresets();
+      return send(res, 200, { ok: true, preset: item });
+    }
+    if (p === '/api/presets' && req.method === 'DELETE') {
+      const u2 = new URL(req.url, 'http://x');
+      const id = String(u2.searchParams.get('id') || '');
+      presets = presets.filter(x => x.id !== id);
+      savePresets();
+      return send(res, 200, { ok: true });
     }
     if (p === '/api/health' && req.method === 'GET') {
       let comfy = false, queue = null;
