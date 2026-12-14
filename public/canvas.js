@@ -180,7 +180,7 @@ function cvPreviewHtml(n) {
   const f = cvFeat(n.feat);
   if (f.kind === 'compare') {
     const [a, b] = cvCmpUrls(n);
-    if (a && b) return `<div class="cv-cmpw"><img src="${b}" draggable="false"><div class="t"><img src="${a}" draggable="false"></div><div class="ln"></div></div>`;
+    if (a && b) return `<div class="cv-cmp2" title="点击打开对比（可拖动分割线 / 滚轮缩放）"><img src="${a}" draggable="false"><img src="${b}" draggable="false"></div>`;
     return `<div class="cv-empty"><span>⇄</span><i>连入或上传两张图</i></div>`;
   }
   const prim = cvPrimary(n);
@@ -227,7 +227,7 @@ function cvComposerHtml(n) {
     ${slots.length || pl ? `<div class="cv-cp-lab">参考内容</div><div class="cv-cp-slots">${slotHtml}${promptChip}</div>` : ''}
     ${promptTa}
     <div class="cv-cp-bar">
-      ${f.kind === 'compare' ? `<span class="cv-cmp-hint">⇄ 连两张图即可对比 · ⛶ 全屏放大</span>` : `
+      ${f.kind === 'compare' ? `<span class="cv-cmp-hint">⇄ 连两张图即可对比 · 点图打开滑块对比</span>` : `
       ${promptTa && !pl ? `<button class="cv-cp-opt" title="用 AI 优化提示词（中英可选）">✨</button><button class="cv-cp-preset" title="插入提示词预设（含负面）">📚</button>` : ''}
       <button class="cv-cp-cfg">⚙️ ${esc(cvSummary(n))}</button>
       ${n.status === 'run' ? `<button class="cv-cp-stop" title="停止">⏹</button>` : `<button class="cv-cp-run" title="运行">↑</button>`}`}
@@ -631,6 +631,11 @@ function cvBindNode(el, n) {
     e.stopPropagation();
     if (cvFeat(n.feat)?.kind === 'compare') { const [a, b] = cvCmpUrls(n); if (a && b) openZoomer({ srcs: [a, b], labels: ['A', 'B'] }); return; }
     if (n.out?.length) openLightbox({ results: n.out, idx: 0, feature: cvFeat(n.feat), params: null, entry: null });
+  });
+  /* 对比节点：卡片静态并排，点击只在详情（zoomer）里做滑块对比 */
+  el.querySelector('.cv-cmp2')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const [a, b] = cvCmpUrls(n); if (a && b) openZoomer({ srcs: [a, b], labels: ['A', 'B'] });
   });
   /* 对比节点：小分割线拖动 */
   const cw = el.querySelector('.cv-cmpw');
