@@ -140,6 +140,26 @@ async function req(url, opts = {}, timeoutMs = 30000) {
 }
 const req2 = req;
 const comfyGet = (p, t) => req(COMFY + p, { method: 'GET' }, t || 20000);
+/* 读 ComfyUI input 目录图片的像素尺寸（PNG IHDR / JPEG SOF），用于「原图」比例跟随输入 */
+async function comfyImgDims(name) {
+  try {
+    const qs = new URLSearchParams({ filename: name, subfolder: '', type: 'input' });
+    const r = await fetch(`${COMFY}/view?${qs}`, { signal: AbortSignal.timeout(20000) });
+    if (!r.ok) return null;
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length > 24 && buf.readUInt32BE(0) === 0x89504e47) return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
+    if (buf[0] === 0xff && buf[1] === 0xd8) {
+      let o = 2;
+      while (o + 9 < buf.length) {
+        if (buf[o] !== 0xff) { o++; continue; }
+        const m = buf[o + 1];
+        if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { h: buf.readUInt16BE(o + 5), w: buf.readUInt16BE(o + 7) };
+        o += 2 + buf.readUInt16BE(o + 2);
+      }
+    }
+    return null;
+  } catch { return null; }
+}
 const comfyPost = (p, body, t) => req(COMFY + p, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 }, t || 30000);
@@ -925,7 +945,13 @@ const BUILD = {
     const model = p.model || f.models[0].v;
     if (/2\.1/.test(model)) {
       /* Qwen-Image 2.1：新一代管线——qwen3vl 视觉编码 + TextEncodeQwenImage21 参考图注入 + CFGGuider/手工 sigma（与 ComfyUI 满血工作流一致） */
-      const W = p.w > 0 && p.h > 0 ? p.w : 1024, H = p.w > 0 && p.h > 0 ? p.h : 1024;
+      let W = p.w > 0 && p.h > 0 ? Math.round(p.w) : 0, H = W ? Math.round(p.h) : 0;
+      if (!W && p.srcDims && p.srcDims.w > 64 && p.srcDims.h > 64) {
+        const s = Math.min(1, 1328 / Math.max(p.srcDims.w, p.srcDims.h));
+        W = Math.max(256, Math.round(p.srcDims.w * s / 16) * 16);
+        H = Math.max(256, Math.round(p.srcDims.h * s / 16) * 16);
+      }
+      if (!W) { W = 1024; H = 1024; }
       const enc = { clip: ['2', 0], prompt: p.prompt || '', negative_prompt: p.negative || '', resolution: 1024, vae: ['3', 0] };
       const nodes = {
         '1': { class_type: 'UNETLoader', inputs: { unet_name: model, weight_dtype: 'default' } },
@@ -2299,6 +2325,7 @@ const server = http.createServer(async (req, res) => {
       }
       const builder = BUILD[f.kind];
       if (!builder) return send(res, 500, { ok: false, error: '构建器缺失' });
+      if (up.image && !(p2.w > 0 && p2.h > 0)) { const d = await comfyImgDims(up.image); if (d) p2.srcDims = d; }
       const wf = builder(f, p2, up);
       const r = await comfyPost('/prompt', { prompt: wf, client_id: CLIENT_ID }, 30000);
       // 成功响应: {prompt_id, number, node_errors:{}} —— 空对象是正常情况，只有非空才算错误
