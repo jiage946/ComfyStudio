@@ -1833,6 +1833,10 @@ const server = http.createServer(async (req, res) => {
       const prompt = String(b.prompt || '').trim().slice(0, 8000);
       const negative = String(b.negative || '').trim().slice(0, 4000);
       if (!name || !prompt) return send(res, 400, { ok: false, error: '预设需要名称和提示词' });
+      if (b.id) {
+        const it = presets.find(x => x.id === String(b.id));
+        if (it) { it.name = name; it.prompt = prompt; it.negative = negative; savePresets(); return send(res, 200, { ok: true, preset: it }); }
+      }
       const dup = presets.find(x => x.prompt === prompt && x.name === name);
       if (dup) return send(res, 200, { ok: true, preset: dup, dup: true });
       const item = { id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, prompt, negative, created: now() };

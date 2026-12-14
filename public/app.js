@@ -103,6 +103,7 @@ function navigate() {
   if (parts[0] === 'canvas' && typeof renderCanvas === 'function') { renderCanvas(); $('[data-nav=canvas]')?.classList.add('on'); return; }
   if (parts[0] === 'gallery') { renderGallery(); $('[data-nav=gallery]')?.classList.add('on'); return; }
   if (parts[0] === 'skills') { renderSkills(); $('[data-nav=skills]')?.classList.add('on'); return; }
+  if (parts[0] === 'presets') { renderPresets(); $('[data-nav=presets]')?.classList.add('on'); return; }
   renderHome(); $('[data-nav=home]')?.classList.add('on');
 }
 window.addEventListener('hashchange', navigate);
@@ -1051,6 +1052,57 @@ async function loadHistStrip(f) {
 }
 
 /* ---------------- 技能页：给 Agent 的经验指令库 ---------------- */
+async function renderPresets() {
+  state.feature = null;
+  $('#main').innerHTML = `
+    <section class="hero" style="padding-top:10px"><h1>📚 提示词<em>预设</em></h1>
+    <p>常用提示词模板（含负面提示词）。在画布节点提示词框点 📚 可一键填入；作品详情里点「📌 预设」也能快速保存。</p></section>
+    <div style="margin-bottom:16px"><button class="btn primary sm" id="prNew">＋ 新建预设</button></div>
+    <div class="sk-grid" id="prGrid"><div class="empty-tip"><span class="big">⏳</span>加载中…</div></div>`;
+  $('#prNew').onclick = () => prEdit(null);
+  await drawPresets();
+}
+async function drawPresets() {
+  const grid = $('#prGrid'); if (!grid) return;
+  try {
+    const r = await api('/api/presets');
+    const list = r.presets || [];
+    if (!list.length) { grid.innerHTML = '<div class="empty-tip"><span class="big">📚</span>还没有预设<br>用上方按钮新建，或在作品详情里点「📌 预设」保存一条</div>'; return; }
+    grid.innerHTML = list.map(x => `<div class="sk-item">
+      <div class="sk-top"><b>📚 ${esc(x.name)}</b><span class="sk-acts"><button class="mini-btn pr-edit" data-id="${x.id}" title="编辑">✏️</button><button class="mini-btn warn pr-del" data-id="${x.id}" title="删除">🗑</button></span></div>
+      ${x.negative ? '<p class="sk-desc" style="color:#e0a0a0">负面：' + esc(String(x.negative).slice(0, 80)) + (String(x.negative).length > 80 ? '…' : '') + '</p>' : ''}
+      <details><summary>查看提示词</summary><pre>${esc(x.prompt)}</pre></details>
+    </div>`).join('');
+    const byId = id => list.find(x => x.id === id);
+    $$('.pr-edit', grid).forEach(b => b.onclick = () => prEdit(byId(b.dataset.id)));
+    $$('.pr-del', grid).forEach(b => b.onclick = async () => {
+      const x = byId(b.dataset.id); if (!x) return;
+      if (!window.confirm(`删除预设「${x.name}」？`)) return;
+      await api('/api/presets?id=' + encodeURIComponent(x.id), { method: 'DELETE' });
+      toast('预设已删除', 'ok'); drawPresets();
+    });
+  } catch { grid.innerHTML = '<div class="empty-tip">加载失败</div>'; }
+}
+function prEdit(x) {
+  const ov = document.createElement('div'); ov.className = 'sk-modal';
+  ov.innerHTML = `<div class="sk-card"><b>${x ? '编辑预设' : '新建预设'}</b>
+    <label>预设名称</label><input id="prName" maxlength="40" placeholder="如：衣帽间场景 / 角色三视图" value="${esc(x?.name || '')}">
+    <label>提示词（正面）</label><textarea id="prPrompt" rows="7" placeholder="填入画布节点时会追加到已有内容之后"></textarea>
+    <label>负面提示词（可留空）</label><textarea id="prNeg" rows="3" placeholder="如：模糊，多余肢体，文字水印"></textarea>
+    <div class="sk-btns"><button class="btn ghost sm" id="prCancel">取消</button><button class="btn primary sm" id="prOk">保存</button></div></div>`;
+  document.body.appendChild(ov);
+  if (x) { ov.querySelector('#prPrompt').value = x.prompt || ''; ov.querySelector('#prNeg').value = x.negative || ''; }
+  const close = () => ov.remove();
+  ov.onclick = (e) => { if (e.target === ov) close(); };
+  ov.querySelector('#prCancel').onclick = close;
+  ov.querySelector('#prOk').onclick = async () => {
+    const body = { id: x?.id, name: ov.querySelector('#prName').value, prompt: ov.querySelector('#prPrompt').value, negative: ov.querySelector('#prNeg').value };
+    if (!body.name.trim() || !body.prompt.trim()) return toast('名称和提示词不能为空', 'err');
+    const r = await api('/api/presets', { method: 'POST', body: JSON.stringify(body) });
+    if (r.ok) { toast('预设已保存 📚', 'ok'); close(); drawPresets(); } else toast(r.error || '保存失败', 'err');
+  };
+}
+
 async function renderSkills() {
   state.feature = null;
   $('#main').innerHTML = `
