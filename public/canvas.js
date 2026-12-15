@@ -50,7 +50,8 @@ function cvSlots(n) {
   ];
   const ic = f.inputs?.image || 0;
   for (let i = 1; i <= ic; i++) s.push({ slot: i === 1 ? 'image' : 'image' + i, type: 'image', label: f.inputLabels?.[i - 1] || (ic === 1 ? '图像' : '图 ' + i) });
-  if (f.inputs?.video) s.push({ slot: 'video', type: 'video', label: '视频' });
+  const vc = f.inputs?.video || 0;
+  for (let i = 1; i <= vc; i++) s.push({ slot: i === 1 ? 'video' : 'video' + i, type: 'video', label: f.videoLabels?.[i - 1] || '视频 ' + i });
   const ac = f.inputs?.audio || 0;
   for (let i = 1; i <= ac; i++) s.push({ slot: i === 1 ? 'audio' : 'audio' + i, type: 'audio', label: f.audioLabels?.[i - 1] || '音色 ' + i });
   s.push({ slot: 'prompt', type: 'text', label: '提示词' });

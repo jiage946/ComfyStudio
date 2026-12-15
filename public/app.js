@@ -217,7 +217,7 @@ function renderStudio() {
 
   const imgCount = f.inputs?.image ? (typeof f.inputs.image === 'number' ? f.inputs.image : 1) : 0;
   const audCount = f.inputs?.audio || 0;
-  const vidCount = f.inputs?.video ? 1 : 0;
+  const vidCount = f.inputs?.video ? (typeof f.inputs.video === 'number' ? f.inputs.video : 1) : 0;
   const showPrompt = !NO_PROMPT.includes(f.kind);
   const showSteps = ['sd', 'flux', 'qwen', 'qwenEdit', 'tryon', 'fluxFill', 'outpaint', 'wanT2V', 'wanI2V', 'flf2v', 'svd', 'zimage', 'controlnet', 'h3Image', 'portrait'].includes(f.kind);
   const showCfg = ['sd', 'flux', 'qwen', 'qwenEdit', 'tryon', 'wanT2V', 'wanI2V', 'flf2v', 'svd', 'zimage', 'h3Image', 'portrait'].includes(f.kind);
@@ -244,7 +244,7 @@ function renderStudio() {
           const label = f.inputLabels?.[i] || (i === 0 ? '上传图片' : `上传图片 ${i + 1}`);
           return uploadZoneHtml(f, key, i, label);
         }).join('')}
-        ${vidCount ? uploadZoneHtml(f, 'video', 0, f.inputLabels?.[0] || '上传视频', true) : ''}
+        ${Array.from({ length: vidCount }, (_, i) => uploadZoneHtml(f, i === 0 ? 'video' : 'video' + (i + 1), i, f.videoLabels?.[i] || `上传视频 ${i + 1}`, true)).join('')}
         ${Array.from({ length: audCount }, (_, i) => {
           const key = i === 0 ? 'audio' : 'audio' + (i + 1);
           return uploadZoneHtml(f, key, i, f.audioLabels?.[i] || `参考音频 ${i + 1}`, false, true);

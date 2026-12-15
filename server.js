@@ -639,13 +639,14 @@ const FEATURES = [
   {
     id: 'h3-refv', cat: 'video', kind: 'h3RefV', icon: '🪄',
     title: 'MiniMax H3 参考生视频', sub: '多图参考 · 角色一致',
-    desc: '上传 1~6 张参考图（人物 / 动物 / 场景 / 道具），模型锁定其长相与细节，按提示词编导演出，视频音效一次生成。提示词里用「图1」「图2」称呼参考图。',
+    desc: '最多 9 张参考图 + 3 段参考视频（2~15 秒，音轨自动克隆）+ 3 条参考音色：锁定人物/场景长相与细节，按提示词编导演出，视频音效一次生成。提示词里用「图1」「视频1」称呼对应序号的参考。',
     tags: ['角色一致性', '多图参考', '4 步 Turbo'],
     models: [{ v: 'minimax_h3_ref2va_pruned_int8_convrot.safetensors', label: 'H3 REF2VA int8' }],
     ratios: RATIOS_H3V,
     mp: MP_H3V,
-    inputs: { image: 9, audio: 3 },
-    inputLabels: ['参考图 1（必传）', '参考图 2', '参考图 3', '参考图 4', '参考图 5', '参考图 6', '参考图 7', '参考图 8', '参考图 9'],
+    inputs: { image: 9, video: 3, audio: 3 },
+    inputLabels: ['参考图 1（可传视频替代）', '参考图 2', '参考图 3', '参考图 4', '参考图 5', '参考图 6', '参考图 7', '参考图 8', '参考图 9'],
+    videoLabels: ['参考视频 1 · 2~15 秒，音轨自动克隆', '参考视频 2（可选）', '参考视频 3（可选）'],
     audioLabels: ['参考音色 1 · 克隆声线（可选）', '参考音色 2（可选）', '参考音色 3（可选）'],
     optionalImages: true,
     refModes: true,
@@ -1186,7 +1187,8 @@ const BUILD = {
   h3RefV(f, p, up) {
     const imgs = [];
     for (let i = 1; i <= 9; i++) { const v = i === 1 ? up.image : up['image' + i]; if (v) imgs.push(v); }
-    if (!imgs.length) throw httpErr(400, '请至少上传一张参考图');
+    const vids = ['video', 'video2', 'video3'].map(k => up[k]).filter(Boolean);
+    if (!imgs.length && !vids.length) throw httpErr(400, '请至少上传一张参考图或参考视频');
     const auds = ['audio', 'audio2', 'audio3'].map(k => up[k]).filter(Boolean);
     const sec = Math.min(15, Math.max(5, Math.round(+p.seconds || 5)));
     const x = Math.max(5, Math.round(sec * 24));
@@ -1195,6 +1197,8 @@ const BUILD = {
     const turbo = accel !== 'off';
     const refImages = {};
     const refAudios = {};
+    const refVideos = {};
+    const refVideoAudios = {};
     const wf = {
       '1': { class_type: 'UNETLoader', inputs: { unet_name: p.model || 'minimax_h3_ref2va_pruned_int8_convrot.safetensors', weight_dtype: 'default' } },
       '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', type: 'minimax', device: 'default' } },
@@ -1202,7 +1206,7 @@ const BUILD = {
       '4': { class_type: 'VAELoader', inputs: { vae_name: 'minimax_h3_audio_vae_fp32.safetensors' } },
       '50': { class_type: 'MiniMaxH3ReferenceToVideo', inputs: {
         clip: ['2', 0], vae: ['3', 0], audio_vae: ['4', 0],
-        ref_images: refImages, ref_audios: refAudios,
+        ref_images: refImages, ref_videos: refVideos, ref_video_audios: refVideoAudios, ref_audios: refAudios,
         prompt: p.prompt || '', width: p.w || 1344, height: p.h || 768, length,
         ref_image_size: p.refSize === 'max' ? 'max' : 'match',
       } },
@@ -1223,6 +1227,11 @@ const BUILD = {
     auds.forEach((name, i) => {
       wf[String(40 + i)] = { class_type: 'LoadAudio', inputs: { audio: name } };
       refAudios['ref_audio_' + i] = [String(40 + i), 0];
+    });
+    vids.forEach((name, i) => {
+      wf[String(70 + i)] = { class_type: 'VHS_LoadVideo', inputs: { video: name, force_rate: 24, custom_width: 0, custom_height: 0, frame_load_cap: 0, skip_first_frames: 0, select_every_nth: 0 } };
+      refVideos['ref_video_' + i] = [String(70 + i), 0];
+      refVideoAudios['ref_video_audio_' + i] = [String(70 + i), 2];
     });
     if (accel !== 'off') {
       wf['60'] = { class_type: 'LoraLoaderModelOnly', inputs: { model: ['1', 0], lora_name: accel === 'pika' ? 'pika_h3_flex_ref2va_v1_bf16.safetensors' : 'minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors', strength_model: 1 } };
@@ -2086,7 +2095,7 @@ const server = http.createServer(async (req, res) => {
               if (v === undefined || v === null || v === '' || typeof v === 'boolean' && !v) continue;
               pf.push(k + '：' + String(typeof v === 'object' ? JSON.stringify(v) : v).slice(0, 1500));
             }
-            if (n.uploads) for (const u of Object.values(n.uploads)) { if (u && u.name) pf.push('已上传图 ' + u.name + (u.iw ? '（' + u.iw + '×' + u.ih + ' 像素）' : '')); }
+            if (n.uploads) for (const u of Object.values(n.uploads)) { if (u && u.name) pf.push((/\.(mp4|webm|mov|m4v)$/i.test(u.name) ? '已上传视频 ' : '已上传图 ') + u.name + (u.iw ? '（' + u.iw + '×' + u.ih + ' 像素）' : '')); }
             return n.id + '（' + (n.name ? '命名「' + n.name + '」' : '') + (f ? f.title : n.feat) + (Number.isFinite(n.x) ? '，位置(' + Math.round(n.x) + ',' + Math.round(n.y) + (n._w ? '，尺寸' + Math.round(n._w) + '×' + Math.round(n._h || 300) : '') + ')' : '') + '，' + st + (pf.length ? '，' + pf.join('，') : '') + '）';
           }).join('；');
           if (nd.length > 26000) nd = nd.slice(0, 26000) + '…（画布内容过长，此处截断）';
@@ -2375,7 +2384,9 @@ const server = http.createServer(async (req, res) => {
           if (body.uploads[k]?.b64) up[k] = await uploadToComfy(body.uploads[k].name || `${k}.mp3`, body.uploads[k].b64);
         }
         if (body.uploads.mask?.b64) up.mask = await uploadToComfy('mask_' + (body.uploads.mask.name || 'm.png'), body.uploads.mask.b64);
-        if (body.uploads.video?.b64) up.video = await uploadToComfy(body.uploads.video.name || 'input.mp4', body.uploads.video.b64);
+        for (const k of ['video', 'video2', 'video3']) {
+          if (body.uploads[k]?.b64) up[k] = await uploadToComfy(body.uploads[k].name || `${k}.mp4`, body.uploads[k].b64);
+        }
       }
       // 画布连线引用：上游输出文件 → 自动登记为输入（refs 覆盖同名 uploads）
       if (body.refs) for (const [slot, ref] of Object.entries(body.refs)) {
