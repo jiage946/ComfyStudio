@@ -1657,9 +1657,17 @@ const AP_STORE = 'studioAgentChat';
 const apProjId = () => { try { return localStorage.getItem('cvProjId') || ''; } catch { return ''; } };
 const apKey = () => 'apHist:' + (apProjId() || 'default');
 let apMsgs = [];
-function apLoad() { try { apMsgs = JSON.parse(localStorage.getItem(apKey()) || '[]').filter(m => m && typeof m.content === 'string' && (m.role === 'user' || m.role === 'assistant' || m.role === 'sys')).slice(-60); } catch { apMsgs = []; } }
+function apLoad() { try { apMsgs = JSON.parse(localStorage.getItem(apKey()) || '[]').filter(m => m && typeof m.content === 'string' && (m.role === 'user' || m.role === 'assistant' || m.role === 'sys')).slice(-60).map(m => { delete m.streaming; return m; }); } catch { apMsgs = []; } }
 let apBusy = false;
-const apSave = () => { try { localStorage.setItem(apKey(), JSON.stringify(apMsgs.slice(-60))); } catch { } };
+const apSave = () => {
+  /* 图片 base64 与拼接全文不入库（会撑爆配额导致整段历史静默丢失）；超限逐级减半重试 */
+  const pack = (list) => JSON.stringify(list.map(m => ({ ...m, img: m.img ? 1 : undefined, send: undefined })));
+  let keep = apMsgs.slice(-60);
+  for (;;) {
+    try { localStorage.setItem(apKey(), pack(keep)); return; }
+    catch { if (keep.length <= 4) return; keep = keep.slice(Math.floor(keep.length / 2)); }
+  }
+};
 function apProjLabel() {
   const el = $('#apProj'); if (!el) return;
   api('/api/projects').then(d => { const p = (d.projects || []).find(x => x.id === apProjId()); el.textContent = p ? p.name : '默认项目'; el.title = '每个项目独立对话'; }).catch(() => { });
@@ -1975,7 +1983,7 @@ function apMsgHtml(txt) {
 }
 function apRender() {
   const box = $('#apMsgs'); if (!box) return;
-  const att = (m) => (m.img ? `<img class="ap-thumb" src="${m.img}" data-nm="${esc(m.imgName || '附图')}">` : '') + ((m.files && m.files.filter(n => n !== m.imgName).length) ? `<div class="ap-att">📎 ${m.files.filter(n => n !== m.imgName).map(esc).join(' · ')}</div>` : '') + ((m.skills && m.skills.length) ? `<div class="ap-att">⚡ 已加载技能：${m.skills.map(esc).join(' · ')}</div>` : '');
+  const att = (m) => (m.img === 1 ? `<div class="ap-att">🖼 ${esc(m.imgName || '附图')}（刷新后图片不再显示）</div>` : m.img ? `<img class="ap-thumb" src="${m.img}" data-nm="${esc(m.imgName || '附图')}">` : '') + ((m.files && m.files.filter(n => n !== m.imgName).length) ? `<div class="ap-att">📎 ${m.files.filter(n => n !== m.imgName).map(esc).join(' · ')}</div>` : '') + ((m.skills && m.skills.length) ? `<div class="ap-att">⚡ 已加载技能：${m.skills.map(esc).join(' · ')}</div>` : '');
   box.innerHTML = (apMsgs.length ? apMsgs.map((m, i) => (m.role === 'sys' ? `<div class="ap-sysnote">${esc(m.content)}</div>` : `<div class="ap-m ${m.role === 'user' ? 'me' : 'ai'}${m.meta ? ' ap-meta' : ''}">${m.meta ? '🗜 ' : ''}${att(m)}${m.think ? `<details class="ap-think"${m.streaming ? ' open' : ''}><summary>🧠 思考过程</summary><div class="ap-think-b">${esc(m.think)}</div></details>` : ''}${apMsgHtml(m.content || (m.streaming ? '…' : ''))}${m.meta || !String(m.content || '').trim() ? '' : `<button class="ap-copy" data-i="${i}" title="复制这条消息">📋</button>`}</div>`)).join('') : '<div class="ap-empty">你好，我是内置创作助手 🎨<br>写提示词、出主意、问功能都可以<br>📎 传文件 · 输入 / 加载技能</div>')
     + (apBusy ? '<div class="ap-m ai ap-typing">思考中…</div>' : '');
   box.scrollTop = box.scrollHeight;
@@ -2069,6 +2077,7 @@ async function apSend() {
   apMsgs.push({ role: 'user', content: t || '（见附件）', files: apFiles.map(f => f.name), imgName: (apFiles.find(f => f.dataUrl) || {}).name, skills: apSkills.map(s => s.name), send: sendText, img, skillIds });
   apFiles = []; apSkills = []; apRenderPrev();
   ta.value = '';
+  apSave();
   apBusy = true; apRender();
   const live = { role: 'assistant', content: '', think: '', streaming: true };
   const putAssistant = (content, think, err) => { if (live.streaming) { live.content = content; live.think = think || ''; live.streaming = false; if (err) live.error = true; } else apMsgs.push({ role: 'assistant', content, think: think || '', ...(err ? { error: true } : {}) }); };
