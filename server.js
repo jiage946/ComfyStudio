@@ -2051,14 +2051,46 @@ const server = http.createServer(async (req, res) => {
         if (acc2) sys += `\n\n用户显式加载了以下技能，请严格运用其中的做法回答：\n${acc2}`;
       }
       const cvNodesDesc = FEATURES.map(f => f.id + '=' + f.title).join('；') + '；_agent_text=Agent文本（用大模型生成提示词）';
-      const wfParamLines = FEATURES.filter(f => f.ratios || f.models || f.defaults).map(f => {
+      /* 节点参数文档：从功能定义自动派生，与 public/canvas.js cvFields() 的字段规则保持同步——新增可配置字段时两边各加一行 */
+      const CV_STEP_KINDS = ['sd', 'flux', 'qwen', 'qwenEdit', 'tryon', 'fluxFill', 'outpaint', 'wanT2V', 'wanI2V', 'flf2v', 'svd', 'zimage', 'controlnet', 'h3Image', 'portrait'];
+      const CV_CFG_KINDS = ['sd', 'flux', 'qwen', 'qwenEdit', 'tryon', 'wanT2V', 'wanI2V', 'flf2v', 'svd', 'zimage', 'h3Image', 'portrait'];
+      const featureDoc = (f) => {
+        const p = [];
+        if (f.models && f.models.length > 1) p.push('model:' + f.models.slice(0, 6).map(m => m.v + '=' + String(m.label).slice(0, 22)).join('|'));
+        if (f.ratios) p.push('ratio:' + f.ratios.map(r => r[0]).join('|'));
+        if (f.mp) p.push('mp:' + f.mp.join('|'));
+        if (f.controls) p.push('controlType:' + f.controls.map(c => c.v).join('|'));
+        if (f.scales) p.push('scale:' + f.scales.join('|'));
+        if (f.seconds) p.push('seconds:' + f.seconds.join('|'));
+        if (f.frames) p.push('frames:' + f.frames.join('|'));
+        if (f.durations) p.push('duration:' + f.durations.join('|'));
+        if (f.refModes) p.push('refSize:match|max');
+        if (f.pControls) p.push('shot:' + (f.pControls.shots || []).join('|'));
+        if (f.loras) p.push('lora:' + f.loras.slice(0, 8).map(l => l.v + '=' + String(l.label).slice(0, 22)).join('|') + ',loraStrength:数值');
+        if (f.defaults && 'negative' in f.defaults) p.push('negative:文本');
+        if (CV_STEP_KINDS.includes(f.kind)) p.push('steps:数值,seed:数值');
+        if (CV_CFG_KINDS.includes(f.kind)) p.push('cfg:数值');
+        if (f.defaults && 'guidance' in f.defaults) p.push('guidance:数值');
+        if (f.defaults && 'strength' in f.defaults) p.push('strength:数值');
+        if (f.defaults && 'shift' in f.defaults) p.push('shift:数值');
+        if (f.defaults && 'fps' in f.defaults) p.push('fps:数值');
+        if (f.kind === 'svd') p.push('videoFrames:数值,motionBucket:数值');
+        if (f.kind === 'controlnet') p.push('ctrlEnd:数值');
+        if (f.quickLora) p.push('quick:true/false');
+        if (f.kind === 'hunyuan3d') p.push('faceCount:数值,pbr:true/false');
+        if (f.expand) p.push('expand:数值(百分比)');
+        if (f.lyrics) p.push('lyrics:文本');
+        if (f.kind === 'describe') p.push('task:zh_vision|more_detailed_caption|detailed_caption|caption');
+        if (f.kind === 'tagger') p.push('threshold:0-1数值');
+        if (f.turbo) p.push('accel:turbo|pika|off');
+        return p;
+      };
+      const wfParamLines = FEATURES.filter(f => featureDoc(f).length).map(f => {
         const parts = [f.id + '=' + f.title];
-        if (f.ratios) parts.push('比例:' + f.ratios.map(r => r[0]).join('|'));
-        if (f.mp) parts.push('分辨率MP:' + f.mp.join('|'));
-        if (f.seconds) parts.push('时长秒:' + f.seconds.join('|'));
-        if (f.models) parts.push('模型:' + f.models.slice(0, 6).map(m => m.v + '=' + String(m.label).slice(0, 22)).join('|'));
-        if (f.loras) parts.push('LoRA:' + f.loras.slice(0, 8).map(m => m.v + '=' + String(m.label).slice(0, 22)).join('|'));
+        try { parts.push(...featureDoc(f)); } catch { }
         const d = f.defaults || {}; const dd = [];
+        if (d.seconds) dd.push('seconds=' + d.seconds);
+        if (d.mp) dd.push('mp=' + d.mp);
         if (d.steps) dd.push('steps=' + d.steps);
         if (d.cfg !== undefined) dd.push('cfg=' + d.cfg);
         if (dd.length) parts.push('默认:' + dd.join(','));
@@ -2070,7 +2102,7 @@ const server = http.createServer(async (req, res) => {
       const chatProj = loadProjects().projects.find(x => x.id === String(body?.canvasId || '')) || curProject();
       sys += '\n\n【画布操作】你的核心定位：用户和你聊天，你把 TA 的需求通过画布实现出来。当用户表达任何创作/生成需求（要图、海报、立绘、视频、音乐、配音、3D、放大修图、去背景、写提示词、写资料文案等），优先直接给出画布方案把需求做出来，而不是只回一段文字提示词；需要产出实际内容时加 "autoRun":true 自动运行出结果。只有闲聊、咨询、答疑才用纯文字回复。输出方案时：'
         + '输出一个 ```canvas 代码块，内容为 JSON：{"nodes":[{"id":"a","feat":"_agent_text"},{"id":"b","feat":"sdxl-real"}],"links":[{"from":"a","to":"b"}]}。id 是块内自定义短引用；feat 必须从下面的可用节点 id 中选；links 表示数据流上游→下游（文本输出自动接对方的提示词端口、图片输出自动接图像端口，也可显式加 "slot":"prompt|image|video|audio"）。节点可加 "params":{"prompt":"…"} 预填提示词或对 Agent 文本节点的指令；Agent 文本节点也可直接用 "content":"…" 放入成品文字（视为已完成，不再运行）。用 "groups":[{"label":"萌萌","members":["a","b"]}] 把成员节点框进带标题的灰色分组框（同名分组自动并入）。带 🔒 的分组是用户锁定的：keep/remove 清理会自动保留它们及其组内节点，你无法删除锁定分组或锁定分组内的节点，遇到此类需求时提示用户先在画布上解锁。为某个主题（如一个IP、一个衣柜）创建一组相关节点时，默认用该主题名建分组把它们框起来。如果只是想放一段文案配一张图，可以不连线，把绘图提示词直接写进绘图节点的 params.prompt。铁律：你自己就能写好所有内容——新建的生图/视频/音乐/配音等生成节点一律【不要】用 links 接文本类节点的上游，必须把你写好的完整最终提示词直接写进它的 "params.prompt"（把角色资料、风格、构图全部融进去，是成品提示词不是指令）；角色资料、文案等成品直接写进 Agent 文本节点的 "content"。文本节点→生成节点的连线禁止使用（上游文本经常不是可直接出图的提示词）。links 只用于：图片/视频/音频等媒体数据的真实流转（如 上传图→编辑节点、生成图→放大节点），或用户明确说要保留一条可反复重生成的流水线。'
-        + '当用户的意图是"直接帮我把内容生成出来"（例如创建一个IP并生成立绘和资料、生成一组图），在顶层加 "autoRun":true，搭建后前端会自动按数据流顺序运行所有节点（生成节点会直接用它 params 里已填好的提示词出图；Agent 文本节点用 content 直接展示成品文字，不运行、不接线）。前端会自动搭建到画布并按数据流分层、按类别分组排列（autoRun 时还会自动运行出结果），remove/keep 等画布操作同样会被立即自动执行。你对画布的操作永远直接生效，任何情况下都不要询问用户"是否应用/要不要搭建/确认吗"，也不要让用户点击，输出方案即完成。你不需要给坐标。输出后用一两句话说明做了什么。canvas / wf / wfask 代码块内的 JSON 一律单行紧凑输出（不要换行缩进），确保代码块完整闭合。你对画布有完全控制权：顶层 "remove":["n26","n27"] 删除这些已有节点；用户说"其他的都删掉/只保留某某"时用顶层 "keep":["要保留的id",...]（画布上其余节点会全部删除）——这比列举 remove 可靠，必须用 keep，不要自己猜要删的 id；nodes 条目只写 {"id":"已有节点id","params":{...}}（不带 feat）表示修改该已有节点的参数；给已有节点改名用 {"id":"已有节点id","name":"新名字"}，新建节点也可以带 "name"（如"角色资料""立绘提示词"，2-10 个字，帮用户看懂画布）；params 可用键：prompt、negative、ratio（如 "9:16"，改宽高比/竖版/横版就用它）、w 与 h（输出像素尺寸，成对给，如 "w":2048,"h":1152；参考：1K 正方形 1024×1024，2K 横版 2048×1152，2K 竖版 1152×2048，4K 同比例翻倍；用户说 2K/4K/高清/大图为的就是改 w、h，不要说没有这个参数）、mp（分辨率档位 MP 数值，见【节点参数】的 分辨率MP）、seconds（视频时长秒数，视频节点用，取值见【节点参数】的 时长秒；用户说「15秒」「时长改成8秒」「多长」就是改它，不要说节点没有时长参数）、steps、cfg、model（v 值）、lora（v 值）——各节点支持的取值见【节点参数】。【当前画布状态】给出的是每个节点的完整真实快照：全部参数设置（prompt、negative、尺寸及任何其它设置项，含未来新增的节点类型）与文本节点的完整输出内容——回答任何关于画布内容的问题前先读它，一律以它为准，不要凭对话记忆猜。修改 Agent 文本节点输出的成品文字用 {"id":"节点id","content":"新的完整文本"}（content 会直接替换它显示的文字，不是改参数）。修改已有节点参数后想立刻用新参数重新出图：照常给 {"id":...,"params":{...}} 并在顶层加 "autoRun":true，被改参的节点会自动重新运行（不必新建节点强跑）。用户要求删除/清理/不要某些节点时直接用 remove 返回方案，不要说你无法操作画布。用户要求"对齐/排整齐/紧挨着/整理布局/排开/不要留大空隙"时一律用顶层 {"align":{"group":"分组名" 或 "ids":["n3","n5"],"mode":"grid|row|col"}}——grid 网格、row 横排、col 竖排，自动等间距，可选 gap 数字；也可以给 nodes 条目加 "x":数字,"y":数字 精确指定某个节点位置。这是前端原生支持的能力，直接输出即可生效，不要说排版由前端自动、你没有控制权。快照里图片输出标注了「实际输出 W×H 像素」——这是图片文件的真实像素，回答图片大小一律以它为准；params 里的 w、h 只是【生成请求的尺寸】，若与实际输出不一致，说明改参数后还没重新出图，此时如实说明：现有图仍是旧的 W×H，重新运行后才按新尺寸生成（用户想按新尺寸出图时，给该节点 autoRun 重跑）。被问图片大小直接读实际输出，不要说读不到像素。用户要改比例、步数、CFG、换模型、加 LoRA 时用 update/remove/params 精确调整，不要重复新建节点。可用节点：' + cvNodesDesc + '\n\n【节点参数】（ratio/steps/cfg/model/lora 只能使用下列列出的取值，model/lora 用 = 号前的 v 值）：\n' + wfParamLines;
+        + '当用户的意图是"直接帮我把内容生成出来"（例如创建一个IP并生成立绘和资料、生成一组图），在顶层加 "autoRun":true，搭建后前端会自动按数据流顺序运行所有节点（生成节点会直接用它 params 里已填好的提示词出图；Agent 文本节点用 content 直接展示成品文字，不运行、不接线）。前端会自动搭建到画布并按数据流分层、按类别分组排列（autoRun 时还会自动运行出结果），remove/keep 等画布操作同样会被立即自动执行。你对画布的操作永远直接生效，任何情况下都不要询问用户"是否应用/要不要搭建/确认吗"，也不要让用户点击，输出方案即完成。你不需要给坐标。输出后用一两句话说明做了什么。canvas / wf / wfask 代码块内的 JSON 一律单行紧凑输出（不要换行缩进），确保代码块完整闭合。你对画布有完全控制权：顶层 "remove":["n26","n27"] 删除这些已有节点；用户说"其他的都删掉/只保留某某"时用顶层 "keep":["要保留的id",...]（画布上其余节点会全部删除）——这比列举 remove 可靠，必须用 keep，不要自己猜要删的 id；nodes 条目只写 {"id":"已有节点id","params":{...}}（不带 feat）表示修改该已有节点的参数；给已有节点改名用 {"id":"已有节点id","name":"新名字"}，新建节点也可以带 "name"（如"角色资料""立绘提示词"，2-10 个字，帮用户看懂画布）；params 可用键以【节点参数】里该节点列出的为准——列出的参数都能直接写进 params（ratio、mp、seconds、model、lora、steps、cfg、negative 等，选择类只用列出的取值，model/lora 用 = 号前的 v 值）。另加 w 与 h（输出像素尺寸，成对给，如 "w":2048,"h":1152；参考：1K 正方形 1024×1024，2K 横版 2048×1152，2K 竖版 1152×2048，4K 同比例翻倍；用户说 2K/4K/高清/大图为的就是改 w、h，不要说没有这个参数；改比例时保持当前长边只换形状）。用户说「15秒」「时长改成8秒」就写 seconds，说「长度」写 duration——凡是【节点参数】列出的键都是可改的，不要凭记忆说节点没有某参数。【当前画布状态】给出的是每个节点的完整真实快照：全部参数设置（prompt、negative、尺寸及任何其它设置项，含未来新增的节点类型）与文本节点的完整输出内容——回答任何关于画布内容的问题前先读它，一律以它为准，不要凭对话记忆猜。修改 Agent 文本节点输出的成品文字用 {"id":"节点id","content":"新的完整文本"}（content 会直接替换它显示的文字，不是改参数）。修改已有节点参数后想立刻用新参数重新出图：照常给 {"id":...,"params":{...}} 并在顶层加 "autoRun":true，被改参的节点会自动重新运行（不必新建节点强跑）。用户要求删除/清理/不要某些节点时直接用 remove 返回方案，不要说你无法操作画布。用户要求"对齐/排整齐/紧挨着/整理布局/排开/不要留大空隙"时一律用顶层 {"align":{"group":"分组名" 或 "ids":["n3","n5"],"mode":"grid|row|col"}}——grid 网格、row 横排、col 竖排，自动等间距，可选 gap 数字；也可以给 nodes 条目加 "x":数字,"y":数字 精确指定某个节点位置。这是前端原生支持的能力，直接输出即可生效，不要说排版由前端自动、你没有控制权。快照里图片输出标注了「实际输出 W×H 像素」——这是图片文件的真实像素，回答图片大小一律以它为准；params 里的 w、h 只是【生成请求的尺寸】，若与实际输出不一致，说明改参数后还没重新出图，此时如实说明：现有图仍是旧的 W×H，重新运行后才按新尺寸生成（用户想按新尺寸出图时，给该节点 autoRun 重跑）。被问图片大小直接读实际输出，不要说读不到像素。用户要改比例、步数、CFG、换模型、加 LoRA 时用 update/remove/params 精确调整，不要重复新建节点。可用节点：' + cvNodesDesc + '\n\n【节点参数】（每个节点可配置的参数键与取值范围，全部由功能定义自动生成；params 就按这里的键写）：\n' + wfParamLines;
       try {
         const cvs = loadCanvas(chatProj.id);
         if (cvs && Array.isArray(cvs.nodes) && cvs.nodes.length) {
