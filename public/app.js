@@ -681,11 +681,12 @@ function wireForm(f) {
   $$('#ratioGrid .ratio-btn').forEach(b => b.onclick = () => {
     $$('#ratioGrid .ratio-btn').forEach(x => x.classList.remove('on')); b.classList.add('on');
     let w = +b.dataset.w, h = +b.dataset.h;
-    if (f.mp && F.mp) { [w, h] = mpWH(w, h, F.mp); const mv = $('#mpSizeVal'); if (mv) mv.textContent = `${w}×${h}`; }
-    else {
-      /* 切换比例时保留当前分辨率级别：按新比例等比缩放，而不是回到默认值 */
+    if (f.mp && F.mp) { const d = mpWH(w, h, F.mp); w = d[0]; h = d[1]; }
+    {
+      /* 切换比例时保留当前分辨率级别：按新比例等比缩放（含 mp 档位卡片），而不是回到默认值 */
       const cur = Math.max(F.w || 0, F.h || 0), defLong = Math.max(w, h);
       if (cur > 0 && defLong > 0 && Math.abs(cur - defLong) > 32) { const s = cur / defLong, r8 = v => Math.max(256, Math.min(4096, Math.round(v / 8) * 8)); w = r8(w * s); h = r8(h * s); }
+      if (f.mp && F.mp) { const mv = $('#mpSizeVal'); if (mv) mv.textContent = `${w}×${h}`; }
     }
     set('w', w); set('h', h);
     F.ratioBase = [F.w, F.h]; F.sizePct = 100;

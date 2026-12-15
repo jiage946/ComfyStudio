@@ -850,12 +850,14 @@ function cvSettings(n) {
   $$('.cv-chip', el).forEach(c => c.onclick = () => {
     if (c.dataset.k === '__ratio') {
       const [rw, rh] = c.dataset.v.split('x').map(Number);
-      if (f.mp) { const [w, h] = cvMpWH(rw, rh, cvParam(n, 'mp') || 0.98); n.params.w = w; n.params.h = h; n.params.ar = c.dataset.v; }
-      else {
-        /* 切换比例时保留当前分辨率级别：按新比例等比缩放长边，而不是回到默认值 */
-        const cur = Math.max(cvParam(n, 'w') || 0, cvParam(n, 'h') || 0), defLong = Math.max(rw, rh);
-        if (cur > 0 && defLong > 0 && Math.abs(cur - defLong) > 32) { const s = cur / defLong, r8 = v => Math.max(256, Math.min(4096, Math.round(v / 8) * 8)); n.params.w = r8(rw * s); n.params.h = r8(rh * s); }
-        else { n.params.w = rw; n.params.h = rh; }
+      if (f.mp) n.params.ar = c.dataset.v;
+      {
+        /* 切换比例时保留当前分辨率级别：按新比例等比缩放长边（含 mp 档位节点），而不是回到默认值 */
+        let dw = rw, dh = rh;
+        if (f.mp) { const d = cvMpWH(rw, rh, cvParam(n, 'mp') || 0.98); dw = d[0]; dh = d[1]; }
+        const cur = Math.max(cvParam(n, 'w') || 0, cvParam(n, 'h') || 0), defLong = Math.max(dw, dh);
+        if (cur > 0 && defLong > 0 && Math.abs(cur - defLong) > 32) { const s = cur / defLong, r8 = v => Math.max(256, Math.min(4096, Math.round(v / 8) * 8)); n.params.w = r8(dw * s); n.params.h = r8(dh * s); }
+        else { n.params.w = dw; n.params.h = dh; }
       }
     }
     else if (c.dataset.k === 'mp') {
