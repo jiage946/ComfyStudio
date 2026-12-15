@@ -2138,14 +2138,18 @@ const server = http.createServer(async (req, res) => {
         const r = await req2(`${base}/v1/chat/completions`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...(ap.key ? { Authorization: 'Bearer ' + ap.key } : {}) },
-          body: JSON.stringify({ model: ap.model || 'auto', messages: [{ role: 'system', content: sys }, ...apiMsgs], temperature: 0.8 }),
+          body: JSON.stringify({ model: ap.model || 'auto', messages: [{ role: 'system', content: sys }, ...apiMsgs], temperature: 0.8, chat_template_kwargs: { thinking: true } }),
         }, 300000);
         const out = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content;
         const truncated = !!(r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].finish_reason === 'length');
+        const rmsg = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message;
+        const rthink = rmsg ? String(rmsg.reasoning_content || rmsg.reasoning || '').trim() : '';
         if (r.status !== 200 || !out) return send(res, 200, { ok: false, error: `大模型调用失败（${r.status}${r.json && r.json.error && r.json.error.message ? '：' + r.json.error.message : ''}）` });
         let text = String(out).trim();
         /* 清理模型偶发泄露的模板控制符（<tool_call>、<|im_start|> 等），think 内容折叠为引用说明 */
-        text = text.replace(/<\|[^|>\n]{1,24}\|>/g, '').replace(/<\/?tool_call>/g, '').replace(/<think>\s*([\s\S]*?)\s*<\/think>/g, (m0, m1) => '\n> 💭 ' + m1.replace(/\n/g, '\n> ') + '\n').replace(/^\s+/, '').trim();
+        text = text.replace(/<\|[^|>\n]{1,24}\|>/g, '').replace(/<\/?tool_call>/g, '');
+        if (!/<think>[\s\S]*?<\/think>/.test(text)) text = text.replace(/<\/?think>/g, '');
+        text = text.replace(/^\s+/, '').trim();
         const lookResolve = (target) => {
           const t0 = String(target || '').trim().toLowerCase();
           if (!t0) return null;
@@ -2193,7 +2197,7 @@ const server = http.createServer(async (req, res) => {
             text = String(out3).trim();
           }
         } else { text = text.replace(/\u0060\u0060\u0060look[\s\S]*?\u0060\u0060\u0060/g, '').trim(); }
-        return send(res, 200, { ok: true, text, compacted: !!summary, summary, truncated });
+        return send(res, 200, { ok: true, text, compacted: !!summary, summary, truncated, think: rthink.slice(0, 4000) });
       } catch (e) { return send(res, 200, { ok: false, error: '大模型无响应：' + e.message }); }
     }
     if (p === '/api/vram' && req.method === 'POST') {

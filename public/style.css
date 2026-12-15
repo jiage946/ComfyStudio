@@ -750,3 +750,10 @@ body.agent-open main { margin-right: var(--ap-w, 372px); }
 .cv-cmp2 { display: flex; width: 100%; height: 100%; overflow: hidden; cursor: zoom-in; }
 .cv-cmp2 img { width: 50%; height: 100%; object-fit: cover; border: 0; }
 .cv-cmp2 img:first-child { border-right: 1px solid var(--line); }
+
+/* Agent 思考过程折叠块 */
+.ap-think { margin: 8px 0; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .02); overflow: hidden; }
+.ap-think summary { cursor: pointer; padding: 7px 12px; font-size: 12px; color: var(--tx3); user-select: none; list-style: none; }
+.ap-think summary::before { content: '▸ '; }
+.ap-think[open] summary::before { content: '▾ '; }
+.ap-think-b { padding: 2px 12px 10px; font-size: 12px; color: var(--tx3); line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
