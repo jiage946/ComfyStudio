@@ -512,13 +512,22 @@ async function cvRun(n) {
   cvRenderOne(n); cvSave();
   try {
     await vramForGen();
-    const r = await api('/api/generate', { method: 'POST', body: JSON.stringify({ feature: n.feat, params: p, refs }) });
+    const r = await api('/api/generate', { method: 'POST', body: JSON.stringify({ feature: n.feat, params: p, refs, nodeRef: { proj: CV.proj && CV.proj.id || localStorage.getItem('cvProjId') || '', node: n.id, label: n.name || cvFeat(n.feat).title } }) });
     if (!r.id) throw new Error('提交成功但未返回任务 id');
     n.jobId = r.id; cvSave();
     await cvPoll(n);
   } catch (e) { n.status = 'err'; n.err = e.message; }
   cvRenderOne(n); cvSave();
 }
+function cvLocate(id) {
+  const n = cvNode(id); if (!n) return false;
+  CV.view.x = window.innerWidth / 2 - (n.x + 160) * CV.view.z; CV.view.y = window.innerHeight / 2 - (n.y + 120) * CV.view.z;
+  cvApplyView(); cvSave();
+  const el = document.querySelector('.cv-node[data-id="' + id + '"]');
+  if (el) { el.classList.add('cv-flash'); setTimeout(() => el.classList.remove('cv-flash'), 1800); }
+  return true;
+}
+window.cvLocate = cvLocate;
 async function cvPoll(n) {
   const tok = n.tok;
   while (CV.alive && n.tok === tok && n.jobId) {

@@ -6,7 +6,7 @@
 <title>Comfy Studio · AI 创作工坊</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎨</text></svg>">
 <style>[hidden]{display:none!important}</style>
-<link rel="stylesheet" href="/style.css?v=197">
+<link rel="stylesheet" href="/style.css?v=205">
 </head>
 <body>
 <div class="bg-glow"></div>
@@ -29,8 +29,10 @@
   </div>
   <button class="btn ghost sm" id="freeBtn" title="卸载所有模型并释放显存">🧹 清显存</button>
   <button class="btn ghost sm" id="vramChip" hidden title="大模型已让出显存给 ComfyUI，点击收回（聊天会变快）">🧠 收回显存</button>
+  <button class="btn ghost sm" id="taskBtn" title="后台任务" style="position:relative">⏳ 任务<span class="tb-badge" id="taskBadge" hidden></span></button>
   <button class="btn ghost sm" id="gearBtn" title="设置">⚙️</button>
 </header>
+<div class="task-panel" id="taskPanel" hidden></div>
 
 <main id="main"></main>
 
@@ -140,7 +142,7 @@
 
 <div class="toasts" id="toasts"></div>
 
-<script src="/app.js?v=197"></script>
-<script src="/canvas.js?v=197"></script>
+<script src="/app.js?v=205"></script>
+<script src="/canvas.js?v=205"></script>
 </body>
 </html>

@@ -2101,6 +2101,35 @@ async function apSend() {
   } catch (e) { putAssistant('⚠️ ' + e.message, '', true); }
   apBusy = false; apSave(); apRender();
 }
+/* ---------------- 后台任务中心 ---------------- */
+(function taskCenter() {
+  const btn = $('#taskBtn'), panel = $('#taskPanel'), badge = $('#taskBadge');
+  if (!btn || !panel) return;
+  let data = { running: [], recent: [] }, open = false;
+  const fmt = (ts) => { const d = new Date(ts); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0'); };
+  const ms = (v) => { const t = new Date(v).getTime(); return Number.isFinite(t) ? t : Date.now(); };
+  const dur = (a, b) => { const s = Math.max(0, Math.round(((b ? ms(b) : Date.now()) - ms(a)) / 1000)); return s >= 60 ? Math.floor(s / 60) + ' 分 ' + (s % 60) + ' 秒' : s + ' 秒'; };
+  const goBtn = (t) => t.nodeRef && t.nodeRef.node ? `<button class="task-go" data-p="${esc(t.nodeRef.proj || '')}" data-n="${esc(t.nodeRef.node)}">定位</button>` : '';
+  const render = () => {
+    const run = data.running || [], rec = data.recent || [];
+    badge.hidden = !run.length; badge.textContent = String(run.length);
+    btn.classList.toggle('task-act', !!run.length);
+    if (!open) return;
+    panel.innerHTML = `<div class="task-h">后台任务${run.length ? ` <b class="task-rn">${run.length} 个进行中</b>` : ''}</div>`
+      + (run.length ? run.map(t => `<div class="task-i"><span class="task-spin">⏳</span><div class="task-t"><b>${esc(t.title)}</b>${t.nodeRef && t.nodeRef.label ? `<span class="task-n">${esc(t.nodeRef.label)}</span>` : ''}<small>${fmt(t.createdAt)} 开始 · 已运行 ${dur(t.createdAt)}</small></div>${goBtn(t)}</div>`).join('') : '<div class="task-empty">当前没有运行中的任务</div>')
+      + (rec.length ? `<div class="task-h2">最近完成（1 小时内）</div>` + rec.map(t => `<div class="task-i"><span>${t.status === 'done' ? '✅' : '❌'}</span><div class="task-t"><b>${esc(t.title)}</b>${t.error ? `<small class="task-e">${esc(t.error)}</small>` : ''}<small>${fmt(t.createdAt)} · 用时 ${dur(t.createdAt, t.doneAt)}</small></div>${goBtn(t)}</div>`).join('') : '');
+    $$('.task-go', panel).forEach(b => b.onclick = () => {
+      try { if (b.dataset.p) localStorage.setItem('cvProjId', b.dataset.p); } catch { }
+      location.hash = '#/canvas'; setOpen(false);
+      let tries = 0; const iv = setInterval(() => { if (window.cvLocate && (window.cvLocate(b.dataset.n) || ++tries > 8)) clearInterval(iv); }, 700);
+    });
+  };
+  const pull = () => api('/api/tasks').then(r => { if (r && r.ok) { data = r; render(); } }).catch(() => { });
+  const setOpen = (on) => { open = on; panel.hidden = !on; if (on) { render(); pull(); } };
+  btn.addEventListener('click', (e) => { e.stopPropagation(); setOpen(panel.hidden); });
+  document.addEventListener('click', (e) => { if (open && !panel.contains(e.target) && !btn.contains(e.target)) setOpen(false); });
+  setInterval(pull, 4000); pull();
+})();
 function wireAgentPanel() {
   const panel = $('#agentPanel');
   if (!panel) return;

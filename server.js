@@ -2392,9 +2392,17 @@ const server = http.createServer(async (req, res) => {
       history.unshift({
         id, feature: f.id, featureTitle: f.title, cat: f.cat,
         params: summarizeParams(f, p2), status: 'running', createdAt: now(), results: [],
+        ...(body.nodeRef && typeof body.nodeRef === 'object' ? { nodeRef: { proj: String(body.nodeRef.proj || '').slice(0, 40), node: String(body.nodeRef.node || '').slice(0, 16), label: String(body.nodeRef.label || '').slice(0, 40) } } : {}),
       });
       saveHistory();
       return send(res, 200, { ok: true, id });
+    }
+    if (p === '/api/tasks' && req.method === 'GET') {
+      const t0 = Date.now();
+      const run = history.filter(e => e.status === 'running').map(e => ({ id: String(e.id).slice(0, 12), title: e.featureTitle, createdAt: e.createdAt, nodeRef: e.nodeRef }));
+      const tsOf = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? t : 0; };
+      const rec = history.filter(e => e.status !== 'running' && t0 - tsOf(e.doneAt || e.createdAt) < 3600e3).slice(0, 20).map(e => ({ id: String(e.id).slice(0, 12), title: e.featureTitle, status: e.status, createdAt: e.createdAt, doneAt: e.doneAt, error: e.error ? String(e.error).slice(0, 140) : undefined, nodeRef: e.nodeRef }));
+      return send(res, 200, { ok: true, running: run, recent: rec });
     }
     if (p.startsWith('/api/status/') && req.method === 'GET') {
       const id = p.slice(12);
