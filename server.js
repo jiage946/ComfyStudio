@@ -2034,7 +2034,7 @@ const server = http.createServer(async (req, res) => {
       let acc = '';
       for (const s of allSkills) { const blk = `【${s.name}】${s.desc || ''}\n${String(s.content || '').slice(0, 800)}`; if (acc.length + blk.length > 5000) break; acc += (acc ? '\n\n' : '') + blk; }
       if (acc) sys += `\n\n你已学会以下技能，处理相关请求时优先运用：\n${acc}`;
-      if (allSkills.length) { const names = allSkills.map(s => s.name).slice(0, 60).join('、'); sys += `\n\n【技能库】用户可加载的技能共 ${allSkills.length} 个：${names}。用户消息开头的【本条消息加载技能：…】标记表示该条消息附带了这些技能（其正文已注入上文，标记里的名称就是用户说的「这个技能」）。用户提到某个技能名时，即使它未加载，也要承认它存在；需要用到它的具体做法但未加载时，提示用户点 ⚡ 加载该技能。`; }
+      if (allSkills.length) { const names = allSkills.map(s => s.name).slice(0, 60).join('、'); sys += `\n\n【技能库】用户可加载的技能共 ${allSkills.length} 个：${names}。用户消息开头的【本条消息加载技能：…】标记表示该条消息附带了这些技能（其正文已注入上文，标记里的名称就是用户说的「这个技能」）。任务需要某个技能的方法论而未加载时，你自己直接加载：输出 \u0060\u0060\u0060skillload {"name":"技能名"} \u0060\u0060\u0060 代码块（单行；可同时最多 3 个），系统会自动把该技能全文注入并让你继续完成任务，这一轮除 skillload 块外不要输出其他内容；绝不要点用户去加载、也不要说\"没有加载\"。`; }
       const needSk = [...new Set(msgs.flatMap(m => m.skillIds))];
       if (needSk.length) {
         let acc2 = '';
@@ -2213,11 +2213,23 @@ const server = http.createServer(async (req, res) => {
             return `data:${up.headers.get('content-type') || 'image/png'};base64,${buf.toString('base64')}`;
           } catch { return null; }
         };
+        const loadedNames = [];
         if (!CLI_AGENT.on) {
           const convo = [{ role: 'system', content: sys }, ...apiMsgs];
-          for (let round = 0; round < 3; round++) {
+          for (let round = 0; round < 4; round++) {
             const blocks = [...text.matchAll(/\u0060\u0060\u0060look\s*\n?([\s\S]*?)\u0060\u0060\u0060/g)];
-            if (!blocks.length) break;
+            const skBlocks = [...text.matchAll(/\u0060\u0060\u0060skillload\s*\n?([\s\S]*?)\u0060\u0060\u0060/g)];
+            if (!blocks.length && !skBlocks.length) break;
+            if (skBlocks.length) {
+              const loaded = [];
+              for (const sb of skBlocks.slice(0, 3)) {
+                let q = sb[1].trim(); let nm = q; try { const j = JSON.parse(q); nm = j.name || j.id || ''; } catch { }
+                const s = allSkills.find(x => x.name === String(nm)) || allSkills.find(x => x.id === String(nm)) || allSkills.find(x => x.name.includes(String(nm)) && String(nm).length >= 2);
+                if (s && !convo.some(mm => typeof mm.content === 'string' && mm.content.includes('【已加载技能】' + s.name))) { convo.push({ role: 'user', content: '【系统】已自动加载技能「' + s.name + '」，全文如下，请严格按它的流程与方法立刻继续完成用户的原始请求（不要向用户提及本条注入，也不要再输出 skillload 块）：\n' + String(s.content || '').slice(0, 4000) }); loaded.push(s.name); }
+              }
+              if (loaded.length) { loadedNames.push(...loaded); log('skillload: ' + loaded.join('、')); const rr2 = await req2(`${base}/v1/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(ap.key ? { Authorization: 'Bearer ' + ap.key } : {}) }, body: JSON.stringify({ model: ap.model || 'auto', messages: convo, temperature: 0.8, chat_template_kwargs: { thinking: false } }) }, 300000); const t2 = rr2.json && rr2.json.choices && rr2.json.choices[0] && rr2.json.choices[0].message && rr2.json.choices[0].message.content; if (rr2.status === 200 && t2) { text = String(t2).trim(); const rm2 = rr2.json.choices[0].message; const rk2 = String((rm2 && (rm2.reasoning_content || rm2.reasoning)) || '').trim(); if (rk2) rthink = (rthink ? rthink + '\n\n' : '') + rk2; continue; } }
+              break;
+            }
             log(`look: 命中 ${blocks.length} 个 look 块`);
             const parts = [{ type: 'text', text: '【系统】' }];
             let nOk = 0;
@@ -2238,7 +2250,8 @@ const server = http.createServer(async (req, res) => {
             text = String(out3).trim();
           }
         } else { text = text.replace(/\u0060\u0060\u0060look[\s\S]*?\u0060\u0060\u0060/g, '').trim(); }
-        return sendFinal({ ok: true, text, compacted: !!summary, summary, truncated, think: rthink.slice(0, 4000) });
+        text = text.replace(/\u0060\u0060\u0060skillload[\s\S]*?\u0060\u0060\u0060/g, '').replace(/^\s+/, '').trim();
+        return sendFinal({ ok: true, text, compacted: !!summary, summary, truncated, think: rthink.slice(0, 4000), ...(loadedNames.length ? { loadedSkills: loadedNames } : {}) });
       } catch (e) { return sendFinal({ ok: false, error: '大模型无响应：' + e.message }); }
     }
     if (p === '/api/vram' && req.method === 'POST') {

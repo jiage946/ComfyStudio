@@ -1674,7 +1674,7 @@ function apCodeBlocks(raw) {
   return out + esc(raw.slice(last));
 }
 function apPlainHtml(raw) {
-  const parts = String(raw).replace(/```look[\s\S]*?(?:```|$)/g, '').split(/<think>\s*([\s\S]*?)\s*<\/think>/g);
+  const parts = String(raw).replace(/```(?:look|skillload)[\s\S]*?(?:```|$)/g, '').split(/<think>\s*([\s\S]*?)\s*<\/think>/g);
   let out = '';
   for (let i = 0; i < parts.length; i++) {
     if (i % 2 === 1) { out += `<details class="ap-think"${m.streaming ? ' open' : ''}><summary>🧠 思考过程</summary><div class="ap-think-b">${esc(parts[i])}</div></details>`; continue; }
@@ -2093,6 +2093,7 @@ async function apSend() {
       const cvHasWork = apCanvasHasWork;
       const cvRe = /```canvas\s*\n?([\s\S]*?)```/g; let cm; while ((cm = cvRe.exec(r.text))) { const spec = jsonLenient(cm[1]); if (cvHasWork(spec)) { apMarkAuto(JSON.stringify(spec)); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } }
       { const open = r.text.indexOf('```canvas'); if (open !== -1 && r.text.indexOf('```', open + 9) === -1) { const spec = jsonLenient(r.text.slice(open + 9)); if (cvHasWork(spec)) { apMarkAuto(JSON.stringify(spec)); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } } }
+      if (r.loadedSkills && r.loadedSkills.length) toast('⚡ 已自动加载技能：' + r.loadedSkills.join('、'), 'ok');
       if (r.compacted && r.summary) { apMsgs = [{ role: 'assistant', content: r.summary, meta: true }, ...apMsgs.slice(-4)]; toast('🗜 上下文接近上限，已自动压缩早前对话', 'ok'); }
       if (r.truncated) toast('⚠️ 这条回复太长被截断了——发送「继续」让它接着说完', 'err');
       putAssistant(r.text, r.think || '');
