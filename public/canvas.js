@@ -822,7 +822,7 @@ function cvSettings(n) {
     const v = cvParam(n, fd.k);
     if (fd.t === 'sel') {
       const on = (o) => {
-        if (fd.k === '__ratio') { const [ow, oh] = o[0].split('x').map(Number); return f.mp ? Math.abs(cvParam(n, 'w') * oh - cvParam(n, 'h') * ow) < cvParam(n, 'h') * oh * 0.03 : (ow === cvParam(n, 'w') && oh === cvParam(n, 'h')); }
+        if (fd.k === '__ratio') { const [ow, oh] = o[0].split('x').map(Number); const pw = cvParam(n, 'w'), ph = cvParam(n, 'h'); if (!ow || !oh) return !pw && !ph; return pw > 0 && ph > 0 && Math.abs(pw * oh - ph * ow) < Math.max(1, ph * ow) * 0.03; }
         return String(o[0]) === String(v);
       };
       return `<div class="cv-fg"><label>${esc(CV_LAB[fd.k] || fd.k)}</label><div class="cv-chips">${fd.opts.map(o => `<button class="cv-chip ${on(o) ? 'on' : ''}" data-k="${fd.k}" data-v="${esc(String(o[0]))}">${esc(o[1])}</button>`).join('')}</div></div>` + (fd.k === '__ratio' ? sizeGroup : '');
@@ -840,7 +840,12 @@ function cvSettings(n) {
     if (c.dataset.k === '__ratio') {
       const [rw, rh] = c.dataset.v.split('x').map(Number);
       if (f.mp) { const [w, h] = cvMpWH(rw, rh, cvParam(n, 'mp') || 0.98); n.params.w = w; n.params.h = h; n.params.ar = c.dataset.v; }
-      else { n.params.w = rw; n.params.h = rh; }
+      else {
+        /* 切换比例时保留当前分辨率级别：按新比例等比缩放长边，而不是回到默认值 */
+        const cur = Math.max(cvParam(n, 'w') || 0, cvParam(n, 'h') || 0), defLong = Math.max(rw, rh);
+        if (cur > 0 && defLong > 0 && Math.abs(cur - defLong) > 32) { const s = cur / defLong, r8 = v => Math.max(256, Math.min(4096, Math.round(v / 8) * 8)); n.params.w = r8(rw * s); n.params.h = r8(rh * s); }
+        else { n.params.w = rw; n.params.h = rh; }
+      }
     }
     else if (c.dataset.k === 'mp') {
       n.params.mp = +c.dataset.v;

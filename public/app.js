@@ -333,7 +333,7 @@ function renderStudio() {
 
         ${f.ratios ? `
         <div class="field"><label>画面比例${f.mp ? ' · 分辨率按官方百万像素档位' : ''}</label><div class="ratio-grid" id="ratioGrid">
-          ${f.ratios.map(([label, w, h]) => `<button class="ratio-btn ${f.mp ? (Math.abs(F.w * h - F.h * w) < F.h * h * 0.03 ? 'on' : '') : (w === F.w && h === F.h ? 'on' : '')}" data-w="${w}" data-h="${h}">${label}${f.mp ? '' : `<small>${w ? `${w}×${h}` : '跟随原图'}</small>`}</button>`).join('')}
+          ${f.ratios.map(([label, w, h]) => `<button class="ratio-btn ${(w && h) ? (F.w > 0 && F.h > 0 && Math.abs(F.w * h - F.h * w) < Math.max(1, F.h * w) * 0.03 ? 'on' : '') : (!F.w && !F.h ? 'on' : '')}" data-w="${w}" data-h="${h}">${label}${f.mp ? '' : `<small>${w ? `${w}×${h}` : '跟随原图'}</small>`}</button>`).join('')}
         </div>
         ${f.mp ? `
         <label style="margin-top:10px">分辨率（百万像素）<span class="val" id="mpSizeVal">${F.w}×${F.h}</span></label>
@@ -682,6 +682,11 @@ function wireForm(f) {
     $$('#ratioGrid .ratio-btn').forEach(x => x.classList.remove('on')); b.classList.add('on');
     let w = +b.dataset.w, h = +b.dataset.h;
     if (f.mp && F.mp) { [w, h] = mpWH(w, h, F.mp); const mv = $('#mpSizeVal'); if (mv) mv.textContent = `${w}×${h}`; }
+    else {
+      /* 切换比例时保留当前分辨率级别：按新比例等比缩放，而不是回到默认值 */
+      const cur = Math.max(F.w || 0, F.h || 0), defLong = Math.max(w, h);
+      if (cur > 0 && defLong > 0 && Math.abs(cur - defLong) > 32) { const s = cur / defLong, r8 = v => Math.max(256, Math.min(4096, Math.round(v / 8) * 8)); w = r8(w * s); h = r8(h * s); }
+    }
     set('w', w); set('h', h);
     F.ratioBase = [F.w, F.h]; F.sizePct = 100;
     const ss = $('#sizeScale'); if (ss) ss.value = 100;
@@ -706,7 +711,7 @@ function wireForm(f) {
     F.ratioBase = [w, h]; F.sizePct = 100;
     const ss = $('#sizeScale'); if (ss) ss.value = 100;
     const sv = $('#sizeVal'); if (sv) sv.textContent = '100%';
-    $$('#ratioGrid .ratio-btn').forEach(x => x.classList.toggle('on', +x.dataset.w === w && +x.dataset.h === h));
+    $$('#ratioGrid .ratio-btn').forEach(x => { const ow = +x.dataset.w, oh = +x.dataset.h; x.classList.toggle('on', (ow && oh) ? Math.abs(w * oh - h * ow) < Math.max(1, h * ow) * 0.03 : (!w && !h)); });
   };
   /* 尺寸滑杆：按当前比例等比缩放宽高（50%~200%） */
   on('sizeScale', 'input', e => {
