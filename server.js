@@ -2145,17 +2145,48 @@ const server = http.createServer(async (req, res) => {
           if (m.role === 'user' && Array.isArray(m.skillIds) && m.skillIds.length) { const ns = m.skillIds.map(skName).filter(Boolean); if (ns.length) c = `【本条消息加载技能：${ns.join('、')}】\n` + c; }
           return m.img ? { role: m.role, content: [{ type: 'text', text: c }, { type: 'image_url', image_url: { url: m.img } }] } : { role: m.role, content: c };
         });
-        const r = await req2(`${base}/v1/chat/completions`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(ap.key ? { Authorization: 'Bearer ' + ap.key } : {}) },
-          body: JSON.stringify({ model: ap.model || 'auto', messages: [{ role: 'system', content: sys }, ...apiMsgs], temperature: 0.8, chat_template_kwargs: { thinking: true } }),
-        }, 300000);
-        const out = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content;
-        const truncated = !!(r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].finish_reason === 'length');
-        const rmsg = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message;
-        const rthink = rmsg ? String(rmsg.reasoning_content || rmsg.reasoning || '').trim() : '';
-        if (r.status !== 200 || !out) return send(res, 200, { ok: false, error: `大模型调用失败（${r.status}${r.json && r.json.error && r.json.error.message ? '：' + r.json.error.message : ''}）` });
-        let text = String(out).trim();
+        let sseMode = false;
+        const sendFinal = (obj) => { if (!sseMode) return send(res, 200, obj); try { res.write('data: ' + JSON.stringify({ type: 'done', ...obj }) + '\n\n'); return res.end(); } catch { } };
+        let text = '', rthink = '', truncated = false;
+        const chatBody = { model: ap.model || 'auto', messages: [{ role: 'system', content: sys }, ...apiMsgs], temperature: 0.8, chat_template_kwargs: { thinking: true } };
+        if (body && body.stream === true && !CLI_AGENT.on) {
+          sseMode = true;
+          res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
+          const up = await fetch(`${base}/v1/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(ap.key ? { Authorization: 'Bearer ' + ap.key } : {}) }, body: JSON.stringify({ ...chatBody, stream: true }) });
+          if (!up.ok || !up.body) { const ej = await up.json().catch(() => null); return sendFinal({ ok: false, error: `大模型调用失败（${up.status}${ej && ej.error && ej.error.message ? '：' + ej.error.message : ''}）` }); }
+          const dec = new TextDecoder(); let sbuf = '';
+          for await (const ch of up.body) {
+            sbuf += dec.decode(ch, { stream: true });
+            let li;
+            while ((li = sbuf.indexOf('\n')) !== -1) {
+              const ln = sbuf.slice(0, li).trim(); sbuf = sbuf.slice(li + 1);
+              if (!ln.startsWith('data:')) continue;
+              const pl = ln.slice(5).trim();
+              if (pl === '[DONE]') continue;
+              try {
+                const j = JSON.parse(pl); const c0 = j.choices && j.choices[0]; if (!c0) continue;
+                if (c0.finish_reason === 'length') truncated = true;
+                const d = c0.delta || {};
+                if (d.reasoning_content) { rthink += d.reasoning_content; res.write('data: ' + JSON.stringify({ type: 'reason', t: String(d.reasoning_content) }) + '\n\n'); }
+                if (d.content) { text += d.content; res.write('data: ' + JSON.stringify({ type: 'text', t: String(d.content) }) + '\n\n'); }
+              } catch { }
+            }
+          }
+          text = String(text).trim();
+          if (!text && !rthink) return sendFinal({ ok: false, error: '大模型无响应' });
+        } else {
+          const r = await req2(`${base}/v1/chat/completions`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...(ap.key ? { Authorization: 'Bearer ' + ap.key } : {}) },
+            body: JSON.stringify(chatBody),
+          }, 300000);
+          const out = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content;
+          truncated = !!(r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].finish_reason === 'length');
+          const rmsg = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message;
+          rthink = rmsg ? String(rmsg.reasoning_content || rmsg.reasoning || '').trim() : '';
+          if (r.status !== 200 || !out) return send(res, 200, { ok: false, error: `大模型调用失败（${r.status}${r.json && r.json.error && r.json.error.message ? '：' + r.json.error.message : ''}）` });
+          text = String(out).trim();
+        }
         /* 清理模型偶发泄露的模板控制符（<tool_call>、<|im_start|> 等），think 内容折叠为引用说明 */
         text = text.replace(/<\|[^|>\n]{1,24}\|>/g, '').replace(/<\/?tool_call>/g, '');
         if (!/<think>[\s\S]*?<\/think>/.test(text)) text = text.replace(/<\/?think>/g, '');
@@ -2207,8 +2238,8 @@ const server = http.createServer(async (req, res) => {
             text = String(out3).trim();
           }
         } else { text = text.replace(/\u0060\u0060\u0060look[\s\S]*?\u0060\u0060\u0060/g, '').trim(); }
-        return send(res, 200, { ok: true, text, compacted: !!summary, summary, truncated, think: rthink.slice(0, 4000) });
-      } catch (e) { return send(res, 200, { ok: false, error: '大模型无响应：' + e.message }); }
+        return sendFinal({ ok: true, text, compacted: !!summary, summary, truncated, think: rthink.slice(0, 4000) });
+      } catch (e) { return sendFinal({ ok: false, error: '大模型无响应：' + e.message }); }
     }
     if (p === '/api/vram' && req.method === 'POST') {
       const body = await readBody(req);

@@ -1674,10 +1674,10 @@ function apCodeBlocks(raw) {
   return out + esc(raw.slice(last));
 }
 function apPlainHtml(raw) {
-  const parts = String(raw).split(/<think>\s*([\s\S]*?)\s*<\/think>/g);
+  const parts = String(raw).replace(/```look[\s\S]*?(?:```|$)/g, '').split(/<think>\s*([\s\S]*?)\s*<\/think>/g);
   let out = '';
   for (let i = 0; i < parts.length; i++) {
-    if (i % 2 === 1) { out += `<details class="ap-think"><summary>🧠 思考过程</summary><div class="ap-think-b">${esc(parts[i])}</div></details>`; continue; }
+    if (i % 2 === 1) { out += `<details class="ap-think"${m.streaming ? ' open' : ''}><summary>🧠 思考过程</summary><div class="ap-think-b">${esc(parts[i])}</div></details>`; continue; }
     out += apCodeBlocks(parts[i]);
   }
   return out;
@@ -1966,7 +1966,7 @@ function apMsgHtml(txt) {
 function apRender() {
   const box = $('#apMsgs'); if (!box) return;
   const att = (m) => (m.img ? `<img class="ap-thumb" src="${m.img}" data-nm="${esc(m.imgName || '附图')}">` : '') + ((m.files && m.files.filter(n => n !== m.imgName).length) ? `<div class="ap-att">📎 ${m.files.filter(n => n !== m.imgName).map(esc).join(' · ')}</div>` : '') + ((m.skills && m.skills.length) ? `<div class="ap-att">⚡ 已加载技能：${m.skills.map(esc).join(' · ')}</div>` : '');
-  box.innerHTML = (apMsgs.length ? apMsgs.map((m, i) => (m.role === 'sys' ? `<div class="ap-sysnote">${esc(m.content)}</div>` : `<div class="ap-m ${m.role === 'user' ? 'me' : 'ai'}${m.meta ? ' ap-meta' : ''}">${m.meta ? '🗜 ' : ''}${att(m)}${m.think ? `<details class="ap-think"><summary>🧠 思考过程</summary><div class="ap-think-b">${esc(m.think)}</div></details>` : ''}${apMsgHtml(m.content)}${m.meta || !String(m.content || '').trim() ? '' : `<button class="ap-copy" data-i="${i}" title="复制这条消息">📋</button>`}</div>`)).join('') : '<div class="ap-empty">你好，我是内置创作助手 🎨<br>写提示词、出主意、问功能都可以<br>📎 传文件 · 输入 / 加载技能</div>')
+  box.innerHTML = (apMsgs.length ? apMsgs.map((m, i) => (m.role === 'sys' ? `<div class="ap-sysnote">${esc(m.content)}</div>` : `<div class="ap-m ${m.role === 'user' ? 'me' : 'ai'}${m.meta ? ' ap-meta' : ''}">${m.meta ? '🗜 ' : ''}${att(m)}${m.think ? `<details class="ap-think"${m.streaming ? ' open' : ''}><summary>🧠 思考过程</summary><div class="ap-think-b">${esc(m.think)}</div></details>` : ''}${apMsgHtml(m.content || (m.streaming ? '…' : ''))}${m.meta || !String(m.content || '').trim() ? '' : `<button class="ap-copy" data-i="${i}" title="复制这条消息">📋</button>`}</div>`)).join('') : '<div class="ap-empty">你好，我是内置创作助手 🎨<br>写提示词、出主意、问功能都可以<br>📎 传文件 · 输入 / 加载技能</div>')
     + (apBusy ? '<div class="ap-m ai ap-typing">思考中…</div>' : '');
   box.scrollTop = box.scrollHeight;
   requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
@@ -2060,8 +2060,33 @@ async function apSend() {
   apFiles = []; apSkills = []; apRenderPrev();
   ta.value = '';
   apBusy = true; apRender();
+  const live = { role: 'assistant', content: '', think: '', streaming: true };
+  const putAssistant = (content, think, err) => { if (live.streaming) { live.content = content; live.think = think || ''; live.streaming = false; if (err) live.error = true; } else apMsgs.push({ role: 'assistant', content, think: think || '', ...(err ? { error: true } : {}) }); };
   try {
-    const r = await api('/api/chat', { method: 'POST', body: JSON.stringify({ canvasId: (typeof cvProjQ === 'function' && localStorage.getItem('cvProjId')) || undefined, zips: zipAt.length ? zipAt : undefined, messages: apMsgs.filter(m => !m.error && m.role !== 'sys').map(m => ({ role: m.role, content: m.send || m.content, img: m.img || undefined, skillIds: m.skillIds || undefined })).slice(-40) }) });
+    const resp = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stream: true, canvasId: (typeof cvProjQ === 'function' && localStorage.getItem('cvProjId')) || undefined, zips: zipAt.length ? zipAt : undefined, messages: apMsgs.filter(m => !m.error && m.role !== 'sys').map(m => ({ role: m.role, content: m.send || m.content, img: m.img || undefined, skillIds: m.skillIds || undefined })).slice(-40) }) });
+    let r;
+    const ctype = resp.headers.get('content-type') || '';
+    if (ctype.includes('text/event-stream')) {
+      apMsgs.push(live); apRender();
+      const rd2 = resp.body.getReader(); const dec2 = new TextDecoder(); let s2 = '', fin = null, lastR = 0;
+      for (;;) {
+        const { done, value } = await rd2.read(); if (done) break;
+        s2 += dec2.decode(value, { stream: true });
+        let li;
+        while ((li = s2.indexOf('\n')) !== -1) {
+          const ln = s2.slice(0, li).trim(); s2 = s2.slice(li + 1);
+          if (!ln.startsWith('data:')) continue;
+          try { const j = JSON.parse(ln.slice(5));
+            if (j.type === 'reason') live.think += j.t;
+            else if (j.type === 'text') live.content += j.t;
+            else if (j.type === 'done') fin = j;
+          } catch { }
+        }
+        const tnow = Date.now(); if (tnow - lastR > 150) { apRender(); lastR = tnow; }
+      }
+      if (fin && fin.ok) { r = fin; live.content = fin.text || live.content; live.think = fin.think || live.think; }
+      else { r = { ok: false, error: (fin && fin.error) || '连接中断，请重试' }; live.streaming = false; }
+    } else r = await resp.json();
     if (r.ok && r.text) {
       const wfRe = /```wf\s*\n?([\s\S]*?)```/g; let wm; while ((wm = wfRe.exec(r.text))) { try { const j = JSON.parse(wm[1]); if (j && j.cat && j.feat) apSaveWfPref(j); } catch { } }
       const skRe = /```skill\s*\n?([\s\S]*?)```/g; let sm; while ((sm = skRe.exec(r.text))) { try { const j = JSON.parse(sm[1]); if (j && j.name) api('/api/skills', { method: 'POST', body: JSON.stringify({ name: String(j.name).slice(0, 40), desc: String(j.desc || ''), content: String(j.content || '') }) }).catch(() => { }); } catch { } }
@@ -2070,10 +2095,10 @@ async function apSend() {
       { const open = r.text.indexOf('```canvas'); if (open !== -1 && r.text.indexOf('```', open + 9) === -1) { const spec = jsonLenient(r.text.slice(open + 9)); if (cvHasWork(spec)) { apMarkAuto(JSON.stringify(spec)); apBuildCanvas(spec).catch(() => toast('自动搭建失败', 'err')); } } }
       if (r.compacted && r.summary) { apMsgs = [{ role: 'assistant', content: r.summary, meta: true }, ...apMsgs.slice(-4)]; toast('🗜 上下文接近上限，已自动压缩早前对话', 'ok'); }
       if (r.truncated) toast('⚠️ 这条回复太长被截断了——发送「继续」让它接着说完', 'err');
-      apMsgs.push({ role: 'assistant', content: r.text, think: r.think || '' });
+      putAssistant(r.text, r.think || '');
     }
-    else apMsgs.push({ role: 'assistant', content: '⚠️ ' + (r.error || '调用失败'), error: true });
-  } catch (e) { apMsgs.push({ role: 'assistant', content: '⚠️ ' + e.message, error: true }); }
+    else putAssistant('⚠️ ' + (r.error || '调用失败'), '', true);
+  } catch (e) { putAssistant('⚠️ ' + e.message, '', true); }
   apBusy = false; apSave(); apRender();
 }
 function wireAgentPanel() {
