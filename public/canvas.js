@@ -577,7 +577,9 @@ async function cvUpload(n, slot, file) {
       const ext = (file.name.match(/\.\w+$/) || [type === 'video' ? '.mp4' : '.mp3'])[0].toLowerCase();
       name = (await api('/api/upload', { method: 'POST', body: JSON.stringify({ name: 'cv' + ext, b64: dataUrlB64(du) }) })).name;
     }
-    n.uploads[slot] = { name };
+    let iw = 0, ih = 0;
+    if (type === 'image') { const dm = await new Promise(res => { const u = URL.createObjectURL(file); const im = new Image(); im.onload = () => { res({ w: im.naturalWidth, h: im.naturalHeight }); URL.revokeObjectURL(u); }; im.onerror = () => { res({ w: 0, h: 0 }); URL.revokeObjectURL(u); }; im.src = u; }); iw = dm.w; ih = dm.h; }
+    n.uploads[slot] = iw ? { name, iw, ih } : { name };
     cvSave(); cvRenderOne(n);
   } catch (e) { toast('上传失败：' + e.message, 'err'); }
 }
