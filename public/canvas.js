@@ -15,6 +15,7 @@ const cvProjQ = () => { const id = localStorage.getItem('cvProjId') || ''; retur
 function cvSave() {
   clearTimeout(CV.saveTimer);
   CV.saveTimer = setTimeout(() => {
+    CV.nodes.forEach(n => { const el = document.querySelector('.cv-node[data-id="' + n.id + '"]'); if (el && el.offsetWidth) { n._w = el.offsetWidth; n._h = el.offsetHeight; } });
     api('/api/canvas' + cvProjQ(), { method: 'POST', body: JSON.stringify({ nodes: CV.nodes, links: CV.links, groups: CV.groups, view: CV.view, seq: CV.seq }) }).catch(() => {});
   }, 800);
 }
@@ -36,7 +37,7 @@ async function cvFetch() {
     }
   } catch { /* 首次进入无存档 */ }
   CV.fetching = false;
-  if (CV.alive) { cvRenderNodes(); cvApplyView(); }
+  if (CV.alive) { cvRenderNodes(); cvApplyView(); if (CV.nodes.some(n => !n._w)) cvSave(); }
 }
 
 /* ---------------- 端口 / 参数 ---------------- */
