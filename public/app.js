@@ -1788,11 +1788,34 @@ async function apBuildCanvas(spec) {
   };
   const map = {};
   const order = [];
+  /* 分组感知落位：属于某分组（spec.groups 点名，或连线源节点在组内）的新节点，放进该分组的空位而不是画布角落 */
+  const defIds = new Set(defs.map(d => String(d.id)));
+  const groupOf = {};
+  (Array.isArray(spec.groups) ? spec.groups : []).forEach(g => { if (g && g.label) (g.members || []).forEach(m => { if (defIds.has(String(m))) groupOf[String(m)] = String(g.label); }); });
+  lks.forEach(l => { const t = String(l.to); if (groupOf[t] || !defIds.has(t)) return; const f = cvNode(String(l.from)); if (!f) return; const g = (CV.groups || []).find(x => (x.members || []).includes(f.id)); if (g) groupOf[t] = g.label; });
+  const occ = [];
+  const placeInGroup = (tempId) => {
+    const label = groupOf[String(tempId)];
+    if (!label) return null;
+    const g = (CV.groups || []).find(x => x.label === label);
+    const ms = g ? (g.members || []).map(id => cvNode(id)).filter(Boolean) : [];
+    const items = [...ms.map(n => ({ x: n.x, y: n.y, w: n._w || 300, h: n._h || 380 })), ...occ];
+    if (!items.length) return null;
+    const minX = Math.min(...items.map(i => i.x));
+    const maxB = Math.max(...items.map(i => i.y + i.h));
+    const bottom = items.filter(i => i.y + i.h > maxB - 140);
+    const maxR = Math.max(...bottom.map(i => i.x + i.w));
+    let x = maxR + 40, y = bottom[0].y;
+    if (x > minX + 1900) { x = minX; y = maxB + 40; }
+    occ.push({ x, y, w: 300, h: 380 });
+    return { x: Math.round(x), y: Math.round(y) };
+  };
+  const posOf = (d, fx, fy) => placeInGroup(d.id) || { x: fx, y: fy };
   if (!lks.length) {
-    defs.forEach((d, i) => { map[d.id] = mkNode(d, baseX + i * 300, 200); order.push(map[d.id]); });
+    defs.forEach((d, i) => { const p = posOf(d, baseX + i * 300, 200); map[d.id] = mkNode(d, p.x, p.y); order.push(map[d.id]); });
   } else {
     Object.keys(cols).map(Number).sort((a, b) => a - b).forEach((c, ci) => {
-      cols[c].forEach((d, i) => { map[d.id] = mkNode(d, baseX + ci * 300, 200 + i * 380); order.push(map[d.id]); });
+      cols[c].forEach((d, i) => { const p = posOf(d, baseX + ci * 300, 200 + i * 380); map[d.id] = mkNode(d, p.x, p.y); order.push(map[d.id]); });
     });
   }
   let linked = 0;
