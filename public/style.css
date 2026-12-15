@@ -778,3 +778,5 @@ body.agent-open main { margin-right: var(--ap-w, 372px); }
 .task-go:hover { border-color: var(--acc, #7c6cf0); color: var(--acc, #7c6cf0); }
 .task-empty { padding: 14px; font-size: 12px; color: var(--tx3); text-align: center; }
 .cv-flash { outline: 2px solid var(--acc, #7c6cf0); outline-offset: 3px; border-radius: 14px; transition: outline-color .4s; }
+.set-state { font-size: 12px; color: var(--tx3); }
+.set-state.set-bad { color: #e5484d; }

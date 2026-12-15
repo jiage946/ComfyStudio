@@ -1483,14 +1483,16 @@ function pvForm(a) {
 
 function openSettings() {
   const m = $('#settingsModal'); m.hidden = false;
-  const inp = $('#setUrl'), out = $('#setResult'), save = $('#setSave');
-  save.disabled = true; save.textContent = '💾 保存并应用';
+  const inp = $('#setUrl'), out = $('#setResult'), stEl = $('#setSaveState');
+  let savedOnce = false;
+  const setState = (t, bad) => { if (stEl) { stEl.textContent = t; stEl.classList.toggle('set-bad', !!bad); if (!bad) savedOnce = true; } };
+  setState('修改即自动保存并生效');
   const seg = $('#setMode'), tip = $('#setModeTip');
   const assist = $('#setAssist'), vwrap = $('#setVramWrap');
   const stUrl = $('#setStrata'), stKey = $('#setStrataKey'), vfUrl = $('#setVramFree'), vtUrl = $('#setVramTake');
   const setAssist = (on) => { assist.checked = on; vwrap.style.display = on ? '' : 'none'; };
   setAssist(false);
-  assist.onchange = () => { vwrap.style.display = assist.checked ? '' : 'none'; };
+  assist.onchange = () => { vwrap.style.display = assist.checked ? '' : 'none'; doSave(); };
   const MODE_TIP = { elastic: '收缩专家缓存、大模型保持在线：空闲约 14GB，生成期间聊天仍可用（稍慢）', unload: '整个卸载大模型：ComfyUI 独占几乎全部 24GB；生成期间聊天离线，生成完点顶栏「收回显存」重新加载（约 1 分钟）' };
   const setMode = (mo) => { seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === mo)); seg.dataset.mode = mo; tip.textContent = MODE_TIP[mo]; };
   setMode('elastic');
@@ -1519,26 +1521,33 @@ function openSettings() {
       cliBtn.disabled = false;
     };
   }
-  api('/api/settings').then(s => { inp.value = s.comfyUrl || ''; stUrl.value = s.strataUrl || ''; stKey.value = s.strataKey || ''; vfUrl.value = s.vramFreeUrl || ''; vtUrl.value = s.vramTakeUrl || ''; setAssist(!!s.vramAssist); setMode(s.vramMode || 'elastic'); out.innerHTML = setAuditHtml(s.audit); save.disabled = false; renderProviders(s.providers || []); }).catch(() => { });
-  seg.onclick = (e) => { const b = e.target.closest('button[data-m]'); if (b) setMode(b.dataset.m); };
+  let initial = { comfyUrl: '' };
+  api('/api/settings').then(s => { inp.value = s.comfyUrl || ''; stUrl.value = s.strataUrl || ''; stKey.value = s.strataKey || ''; vfUrl.value = s.vramFreeUrl || ''; vtUrl.value = s.vramTakeUrl || ''; setAssist(!!s.vramAssist); setMode(s.vramMode || 'elastic'); out.innerHTML = setAuditHtml(s.audit); initial.comfyUrl = s.comfyUrl || ''; renderProviders(s.providers || []); }).catch(() => { });
+  [inp, stUrl, stKey, vfUrl, vtUrl].forEach(el => { el.onchange = () => doSave(); });
+  seg.onclick = (e) => { const b = e.target.closest('button[data-m]'); if (b) { setMode(b.dataset.m); doSave(); } };
   $('#setTest').onclick = async () => {
     out.innerHTML = '<span class="set-dim">测试中…</span>';
     try {
       const r = await api('/api/settings/test', { method: 'POST', body: JSON.stringify({ comfyUrl: inp.value }) });
-      if (r.ok) { out.innerHTML = `<span class="set-good">✓ 连接成功，ComfyUI ${esc(r.version)}。保存后将自动体检全部功能</span>`; save.disabled = false; }
-      else { out.innerHTML = `<span class="set-bad">✗ ${esc(r.error || '连接失败')}</span>`; save.disabled = true; }
-    } catch (e) { out.innerHTML = `<span class="set-bad">✗ ${esc(e.message)}</span>`; save.disabled = true; }
+      if (r.ok) { out.innerHTML = `<span class="set-good">✓ 连接成功，ComfyUI ${esc(r.version)}。修改地址后会自动保存并体检全部功能</span>`; }
+      else { out.innerHTML = `<span class="set-bad">✗ ${esc(r.error || '连接失败')}</span>`; }
+    } catch (e) { out.innerHTML = `<span class="set-bad">✗ ${esc(e.message)}</span>`; }
   };
-  save.onclick = async () => {
-    save.disabled = true; save.textContent = '保存并体检中…';
+  let saving = false, pending = false;
+  const doSave = async () => {
+    if (saving) { pending = true; return; } saving = true;
+    setState('保存中…');
     try {
       const r = await api('/api/settings', { method: 'POST', body: JSON.stringify({ comfyUrl: inp.value, vramMode: seg.dataset.mode || 'elastic', vramAssist: assist.checked, strataUrl: stUrl.value.trim(), strataKey: stKey.value.trim(), vramFreeUrl: vfUrl.value.trim(), vramTakeUrl: vtUrl.value.trim() }) });
       if (r.ok) {
-        const badN = r.audit && r.audit.ok ? Object.values(r.audit.features).filter(x => x.ok === false).length : 0;
-        toast(`✅ 设置已保存${badN ? '：' + badN + ' 个功能因缺模型/节点已隐藏' : ''}`, 'ok');
-        setTimeout(() => location.reload(), 1200);
-      } else { out.innerHTML = `<span class="set-bad">✗ ${esc(r.error || '保存失败')}</span>`; save.textContent = '💾 保存并应用'; save.disabled = false; }
-    } catch (e) { out.innerHTML = `<span class="set-bad">✗ ${esc(e.message)}</span>`; save.textContent = '💾 保存并应用'; save.disabled = false; }
+        const d = new Date(); const hh = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0');
+        if (r.audit) out.innerHTML = setAuditHtml(r.audit);
+        if (inp.value.trim() !== initial.comfyUrl) { initial.comfyUrl = inp.value.trim(); setState('✓ 已保存，正在重新体检…'); toast('✅ 设置已保存，正在重新体检所有功能', 'ok'); setTimeout(() => location.reload(), 1400); }
+        else setState('✓ 已保存 ' + hh);
+      } else setState('✗ ' + (r.error || '保存失败'), true);
+    } catch (e) { setState('✗ ' + e.message, true); }
+    saving = false;
+    if (pending) { pending = false; doSave(); }
   };
   $('#setX').onclick = () => { m.hidden = true; };
   m.onclick = (e) => { if (e.target === m) m.hidden = true; };
