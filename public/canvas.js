@@ -226,12 +226,20 @@ function cvComposerHtml(n) {
   const slots = cvSlots(n).filter(s => s.type !== 'text');
   const pl = cvLinked(n.id, 'prompt');
   const srcName = (l) => esc(cvFeat(cvNode(l.from.node)?.feat)?.title || '上游');
-  const slotHtml = slots.map((s, i) => {
+  const slotOne = (s, idx) => {
     const l = cvLinked(n.id, s.slot);
-    if (l) return `<div class="cv-slot link" data-slot="${s.slot}" data-type="${s.type}" style="border-color:${CV_COLORS[s.type]}" title="${esc(s.label)} ← ${srcName(l)}">${cvSlotThumb(n, s, l)}<b class="cv-slot-n">${i + 1}</b></div>`;
+    if (l) return `<div class="cv-slot link" data-slot="${s.slot}" data-type="${s.type}" style="border-color:${CV_COLORS[s.type]}" title="${esc(s.label)} ← ${srcName(l)}">${cvSlotThumb(n, s, l)}<b class="cv-slot-n">${idx}</b></div>`;
     if (n.uploads[s.slot]?.name) return `<div class="cv-slot" data-slot="${s.slot}" data-type="${s.type}" title="${esc(s.label)}">${s.type === 'image' ? `<img src="${inputUrl(n.uploads[s.slot].name)}">` : s.type === 'audio' ? '🎵' : '🎬'}<button class="cv-slot-x" data-xslot="${s.slot}">✕</button></div>`;
     return `<div class="cv-slot add" data-slot="${s.slot}" data-type="${s.type}" title="点击上传${esc(s.label)}，或从上游 ● 拖线接入"><span>＋</span></div>`;
-  }).join('');
+  };
+  /* 多种参考类型（图/视频/音频）分组显示，序号按类型各自编号——与提示词里「图1」「视频1」的叫法一致 */
+  const groups = [];
+  for (const s of slots) { let g = groups.find(x => x.type === s.type); if (g) g.items.push(s); else groups.push({ type: s.type, items: [s] }); }
+  const multiGrp = groups.length > 1;
+  const TYPE_LAB = { image: '🖼 参考图', video: '🎬 参考视频', audio: '🎵 参考音频' };
+  const slotHtml = multiGrp
+    ? groups.map(g => `<div class="cv-cp-grp"><b>${TYPE_LAB[g.type] || g.type} ${g.items.length}</b><div class="cv-cp-slots">${g.items.map((s, i) => slotOne(s, i + 1)).join('')}</div></div>`).join('')
+    : slots.map((s, i) => slotOne(s, i + 1)).join('');
   const promptChip = (NO_PROMPT.includes(f.kind) || f.kind === 'agent_text') ? ''
     : pl
     ? `<div class="cv-slot text link" data-slot="prompt" style="border-color:${CV_COLORS.text}" title="提示词来自上游">📝 ${srcName(pl)}</div>`
@@ -240,7 +248,7 @@ function cvComposerHtml(n) {
   const promptTa = NO_PROMPT.includes(f.kind) ? '' : `<textarea class="cv-cp-ta" data-k="prompt" rows="3" placeholder="${esc(ph)}" ${pl ? 'disabled title="已由上游文本连线提供"' : ''}>${esc(pl ? '🔗 使用上游文本输出' : (cvParam(n, 'prompt') || ''))}</textarea>`;
   return `
   <div class="cv-composer">
-    ${slots.length || pl ? `<div class="cv-cp-lab">参考内容</div><div class="cv-cp-slots">${slotHtml}${promptChip}</div>` : ''}
+    ${slots.length || pl ? `<div class="cv-cp-lab">参考内容</div>${multiGrp ? `<div class="cv-cp-grps">${slotHtml}</div><div class="cv-cp-slots">${promptChip}</div>` : `<div class="cv-cp-slots">${slotHtml}${promptChip}</div>`}` : ''}
     ${promptTa}
     <div class="cv-cp-bar">
       ${f.kind === 'compare' ? `<span class="cv-cmp-hint">⇄ 连两张图即可对比 · 点图打开滑块对比</span>` : `
