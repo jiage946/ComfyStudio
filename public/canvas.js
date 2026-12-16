@@ -537,18 +537,31 @@ function cvLocate(id) {
   return true;
 }
 window.cvLocate = cvLocate;
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && CV.alive) CV.nodes.forEach(n => { if (n.status === 'run' && n.jobId && !CV_POLLING.has(n.id)) cvPoll(n); });
+});
+const CV_POLLING = new Set();
 async function cvPoll(n) {
   const tok = n.tok;
+  CV_POLLING.add(n.id);
+  let fails = 0;
   while (CV.alive && n.tok === tok && n.jobId) {
     await new Promise(res => setTimeout(res, 1500));
-    if (n.tok !== tok || !CV.alive) return;
+    if (n.tok !== tok || !CV.alive) break;
     try {
       const s = await api('/api/status/' + n.jobId);
+      fails = 0;
       if (s.status === 'done') { n.out = s.results || []; n.status = 'done'; n.jobId = null; break; }
       if (s.status === 'error') { n.status = 'err'; n.err = s.error || '执行失败'; n.jobId = null; break; }
       n.prog = s.progress || 0; cvUpdateStatus(n);
-    } catch { n.status = 'idle'; n.jobId = null; break; }
+    } catch (e) {
+      /* 锁屏/切后台/断网是常态：网络抖动不放弃任务（服务器仍在跑），只有服务端明确报错才停 */
+      const hard = /HTTP \d{3}/.test(String((e && e.message) || ''));
+      if (hard || ++fails >= 12) { n.status = 'idle'; n.jobId = null; break; }
+      await new Promise(res => setTimeout(res, 3000));
+    }
   }
+  CV_POLLING.delete(n.id);
   if (CV.alive) {
     cvRenderOne(n); cvSave();
     CV.nodes.forEach(x => { if (cvFeat(x.feat)?.kind === 'compare' && CV.links.some(l => l.from.node === n.id && l.to.node === x.id)) cvRenderOne(x); });

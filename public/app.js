@@ -1658,8 +1658,10 @@ const AP_STORE = 'studioAgentChat';
 const apProjId = () => { try { return localStorage.getItem('cvProjId') || ''; } catch { return ''; } };
 const apKey = () => 'apHist:' + (apProjId() || 'default');
 let apMsgs = [];
-function apLoad() { try { apMsgs = JSON.parse(localStorage.getItem(apKey()) || '[]').filter(m => m && typeof m.content === 'string' && (m.role === 'user' || m.role === 'assistant' || m.role === 'sys')).slice(-60).map(m => { delete m.streaming; return m; }); } catch { apMsgs = []; } }
+function apLoad() { try { apMsgs = JSON.parse(localStorage.getItem(apKey()) || '[]').filter(m => m && typeof m.content === 'string' && (m.role === 'user' || m.role === 'assistant' || m.role === 'sys')).slice(-60).map(m => { delete m.streaming; return m; }); } catch { apMsgs = []; }
+  if (apMsgs.length && apMsgs[apMsgs.length - 1].role === 'user') apMsgs.push({ role: 'sys', content: '上一条回复因离开页面中断了（生成/回复只在进行中的页面上完成）——重新发送上一条消息即可继续' }); }
 let apBusy = false;
+let apQueue = []; /* 忙时排队：{t, files, skills}，本条回复完成后按序自动发送 */
 const apSave = () => {
   /* 图片 base64 与拼接全文不入库（会撑爆配额导致整段历史静默丢失）；超限逐级减半重试 */
   const pack = (list) => JSON.stringify(list.map(m => ({ ...m, img: m.img ? 1 : undefined, imgs: m.imgs ? m.imgs.length : undefined, send: undefined })));
@@ -1986,10 +1988,12 @@ function apRender() {
   const box = $('#apMsgs'); if (!box) return;
   const att = (m) => (typeof m.imgs === 'number' ? `<div class="ap-att">🖼 已发送 ${m.imgs} 张图片（刷新后图片不再显示）</div>` : m.img === 1 ? `<div class="ap-att">🖼 ${esc(m.imgName || '附图')}（刷新后图片不再显示）</div>` : m.img ? `<img class="ap-thumb" src="${m.img}" data-nm="${esc(m.imgName || '附图')}">` : '') + ((m.files && m.files.filter(n => n !== m.imgName).length) ? `<div class="ap-att">📎 ${m.files.filter(n => n !== m.imgName).map(esc).join(' · ')}</div>` : '') + ((m.skills && m.skills.length) ? `<div class="ap-att">⚡ 已加载技能：${m.skills.map(esc).join(' · ')}</div>` : '');
   box.innerHTML = (apMsgs.length ? apMsgs.map((m, i) => (m.role === 'sys' ? `<div class="ap-sysnote">${esc(m.content)}</div>` : `<div class="ap-m ${m.role === 'user' ? 'me' : 'ai'}${m.meta ? ' ap-meta' : ''}">${m.meta ? '🗜 ' : ''}${att(m)}${m.think ? `<details class="ap-think"${m.streaming ? ' open' : ''}><summary>🧠 思考过程</summary><div class="ap-think-b">${esc(m.think)}</div></details>` : ''}${apMsgHtml(m.content || (m.streaming ? '…' : ''))}${m.meta || !String(m.content || '').trim() ? '' : `<button class="ap-copy" data-i="${i}" title="复制这条消息">📋</button>`}</div>`)).join('') : '<div class="ap-empty">你好，我是内置创作助手 🎨<br>写提示词、出主意、问功能都可以<br>📎 传文件 · 输入 / 加载技能</div>')
-    + (apBusy ? '<div class="ap-m ai ap-typing">思考中…</div>' : '');
+    + (apBusy ? '<div class="ap-m ai ap-typing">思考中…</div>' : '')
+    + apQueue.map((q, i) => `<div class="ap-m me ap-queued"><span class="ap-qt">⏳ 排队中 · 第 ${i + 1} 条</span><br>${esc((q.t || '（附件）').slice(0, 300))}<button class="ap-qdel" data-q="${i}" title="取消这条">✕</button></div>`).join('');
   box.scrollTop = box.scrollHeight;
   requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
   setTimeout(() => { box.scrollTop = box.scrollHeight; }, 350);
+  $$('.ap-qdel', box).forEach(b => b.onclick = () => { apQueue.splice(+b.dataset.q, 1); apRender(); });
   $$('.ap-copy', box).forEach(b => b.onclick = async () => {
     const t = String((apMsgs[+b.dataset.i] || {}).content || '');
     try { await navigator.clipboard.writeText(t); } catch { const ta2 = document.createElement('textarea'); ta2.value = t; document.body.appendChild(ta2); ta2.select(); document.execCommand('copy'); ta2.remove(); }
@@ -2067,9 +2071,15 @@ function openPromptOptimize(getText, setText) {
   useBtn.onclick = () => { if (out.value.trim()) { setText(out.value.trim()); toast('已替换提示词 ✨', 'ok'); } close(); };
 }
 async function apSend() {
-  const ta = $('#apTa'); if (!ta || apBusy) return;
+  const ta = $('#apTa'); if (!ta) return;
   const t = (ta.value || '').trim();
   if (!t && !apFiles.length && !apSkills.length) return;
+  if (apBusy) {
+    apQueue.push({ t, files: apFiles, skills: apSkills });
+    apFiles = []; apSkills = []; apRenderPrev(); ta.value = '';
+    apRender(); toast('⏳ 已排队，本条回复完成后自动发送', 'ok');
+    return;
+  }
   let sendText = t;
   for (const f of apFiles) sendText += `\n\n【文件 ${f.name}】\n` + (f.text || f.note || '（图片已附上）');
   const imgList = apFiles.filter(f => f.kind === 'image' && f.dataUrl).map(f => f.dataUrl).slice(0, 8); const img = imgList[0] || null;
@@ -2121,6 +2131,7 @@ async function apSend() {
     else putAssistant('⚠️ ' + (r.error || '调用失败'), '', true);
   } catch (e) { putAssistant('⚠️ ' + e.message, '', true); }
   apBusy = false; apSave(); apRender();
+  if (apQueue.length) { const q = apQueue.shift(); apFiles = q.files; apSkills = q.skills; apSend(); }
 }
 /* ---------------- 后台任务中心 ---------------- */
 (function taskCenter() {
@@ -2172,7 +2183,7 @@ function wireAgentPanel() {
   };
   /* 默认收起；点「🤖 助手」展开 */
   $('#apX').onclick = () => setOpen(false);
-  $('#apClear').onclick = () => { apMsgs = []; apSave(); apRender(); };
+  $('#apClear').onclick = () => { apMsgs = []; apQueue = []; apSave(); apRender(); };
   $('#apSend').onclick = apSend;
   $('#apFile').onclick = () => $('#apFileIn').click();
   const apAddFiles = async (list) => {

@@ -782,3 +782,8 @@ body.agent-open main { margin-right: var(--ap-w, 372px); }
 .set-state.set-bad { color: #e5484d; }
 .cv-cp-grp { margin: 2px 0 6px; }
 .cv-cp-grp b { display: block; font-size: 10px; font-weight: 500; color: var(--tx3); margin: 0 0 3px 2px; letter-spacing: .5px; }
+
+.ap-queued { opacity: .6; border-style: dashed !important; position: relative; }
+.ap-qt { font-size: 11px; opacity: .85; }
+.ap-qdel { position: absolute; top: 3px; right: 4px; border: 0; background: transparent; color: inherit; cursor: pointer; opacity: .7; font-size: 12px; }
+.ap-qdel:hover { opacity: 1; }
