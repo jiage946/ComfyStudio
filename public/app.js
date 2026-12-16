@@ -1613,9 +1613,10 @@ async function apVideoThumb(f) {
 }
 async function apReadFile(f) {
   if (/^image\//.test(f.type) || /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i.test(f.name)) {
-    if (f.size > 3 * 1024 * 1024) return { kind: 'image', name: f.name, note: '（图片超过 3MB，仅引用文件名）' };
-    const dataUrl = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
-    return { kind: 'image', name: f.name, dataUrl };
+    if (/svg$/i.test(f.name)) { const dataUrl = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); }); return { kind: 'image', name: f.name, dataUrl }; }
+    /* 手机照片常见 3~8MB：压缩到长边 1280 再传，模型就能"看见"，不再退化成文件名 */
+    try { const r = await shrinkToDataUrl(f, 1280); return { kind: 'image', name: r.name, dataUrl: r.dataUrl }; }
+    catch { const dataUrl = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); }); return { kind: 'image', name: f.name, dataUrl }; }
   }
   if (/^video\//.test(f.type) || /\.(mp4|webm|mov|mkv|avi)$/i.test(f.name)) {
     return { kind: 'video', name: f.name, thumb: await apVideoThumb(f), note: `（视频 ${Math.max(1, Math.round(f.size / 1024 / 1024))}MB，模型无法直接观看；可按文件名讨论或告诉我要怎么处理）` };
@@ -1661,7 +1662,7 @@ function apLoad() { try { apMsgs = JSON.parse(localStorage.getItem(apKey()) || '
 let apBusy = false;
 const apSave = () => {
   /* 图片 base64 与拼接全文不入库（会撑爆配额导致整段历史静默丢失）；超限逐级减半重试 */
-  const pack = (list) => JSON.stringify(list.map(m => ({ ...m, img: m.img ? 1 : undefined, send: undefined })));
+  const pack = (list) => JSON.stringify(list.map(m => ({ ...m, img: m.img ? 1 : undefined, imgs: m.imgs ? m.imgs.length : undefined, send: undefined })));
   let keep = apMsgs.slice(-60);
   for (;;) {
     try { localStorage.setItem(apKey(), pack(keep)); return; }
@@ -1983,7 +1984,7 @@ function apMsgHtml(txt) {
 }
 function apRender() {
   const box = $('#apMsgs'); if (!box) return;
-  const att = (m) => (m.img === 1 ? `<div class="ap-att">🖼 ${esc(m.imgName || '附图')}（刷新后图片不再显示）</div>` : m.img ? `<img class="ap-thumb" src="${m.img}" data-nm="${esc(m.imgName || '附图')}">` : '') + ((m.files && m.files.filter(n => n !== m.imgName).length) ? `<div class="ap-att">📎 ${m.files.filter(n => n !== m.imgName).map(esc).join(' · ')}</div>` : '') + ((m.skills && m.skills.length) ? `<div class="ap-att">⚡ 已加载技能：${m.skills.map(esc).join(' · ')}</div>` : '');
+  const att = (m) => (typeof m.imgs === 'number' ? `<div class="ap-att">🖼 已发送 ${m.imgs} 张图片（刷新后图片不再显示）</div>` : m.img === 1 ? `<div class="ap-att">🖼 ${esc(m.imgName || '附图')}（刷新后图片不再显示）</div>` : m.img ? `<img class="ap-thumb" src="${m.img}" data-nm="${esc(m.imgName || '附图')}">` : '') + ((m.files && m.files.filter(n => n !== m.imgName).length) ? `<div class="ap-att">📎 ${m.files.filter(n => n !== m.imgName).map(esc).join(' · ')}</div>` : '') + ((m.skills && m.skills.length) ? `<div class="ap-att">⚡ 已加载技能：${m.skills.map(esc).join(' · ')}</div>` : '');
   box.innerHTML = (apMsgs.length ? apMsgs.map((m, i) => (m.role === 'sys' ? `<div class="ap-sysnote">${esc(m.content)}</div>` : `<div class="ap-m ${m.role === 'user' ? 'me' : 'ai'}${m.meta ? ' ap-meta' : ''}">${m.meta ? '🗜 ' : ''}${att(m)}${m.think ? `<details class="ap-think"${m.streaming ? ' open' : ''}><summary>🧠 思考过程</summary><div class="ap-think-b">${esc(m.think)}</div></details>` : ''}${apMsgHtml(m.content || (m.streaming ? '…' : ''))}${m.meta || !String(m.content || '').trim() ? '' : `<button class="ap-copy" data-i="${i}" title="复制这条消息">📋</button>`}</div>`)).join('') : '<div class="ap-empty">你好，我是内置创作助手 🎨<br>写提示词、出主意、问功能都可以<br>📎 传文件 · 输入 / 加载技能</div>')
     + (apBusy ? '<div class="ap-m ai ap-typing">思考中…</div>' : '');
   box.scrollTop = box.scrollHeight;
@@ -2071,10 +2072,10 @@ async function apSend() {
   if (!t && !apFiles.length && !apSkills.length) return;
   let sendText = t;
   for (const f of apFiles) sendText += `\n\n【文件 ${f.name}】\n` + (f.text || f.note || '（图片已附上）');
-  const img = apFiles.map(f => f.dataUrl).filter(Boolean)[0] || null;
+  const imgList = apFiles.filter(f => f.kind === 'image' && f.dataUrl).map(f => f.dataUrl).slice(0, 8); const img = imgList[0] || null;
   const skillIds = apSkills.map(s => s.id);
   const zipAt = apFiles.filter(f => f.kind === 'zip' && f.b64).map(f => ({ name: f.name, b64: f.b64 }));
-  apMsgs.push({ role: 'user', content: t || '（见附件）', files: apFiles.map(f => f.name), imgName: (apFiles.find(f => f.dataUrl) || {}).name, skills: apSkills.map(s => s.name), send: sendText, img, skillIds });
+  apMsgs.push({ role: 'user', content: t || '（见附件）', files: apFiles.map(f => f.name), imgName: (apFiles.find(f => f.dataUrl) || {}).name, skills: apSkills.map(s => s.name), send: sendText, img, imgs: imgList.length > 1 ? imgList : undefined, skillIds });
   apFiles = []; apSkills = []; apRenderPrev();
   ta.value = '';
   apSave();
@@ -2082,7 +2083,7 @@ async function apSend() {
   const live = { role: 'assistant', content: '', think: '', streaming: true };
   const putAssistant = (content, think, err) => { if (live.streaming) { live.content = content; live.think = think || ''; live.streaming = false; if (err) live.error = true; } else apMsgs.push({ role: 'assistant', content, think: think || '', ...(err ? { error: true } : {}) }); };
   try {
-    const resp = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stream: true, canvasId: (typeof cvProjQ === 'function' && localStorage.getItem('cvProjId')) || undefined, zips: zipAt.length ? zipAt : undefined, messages: apMsgs.filter(m => !m.error && m.role !== 'sys').map(m => ({ role: m.role, content: m.send || m.content, img: m.img || undefined, skillIds: m.skillIds || undefined })).slice(-40) }) });
+    const resp = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stream: true, canvasId: (typeof cvProjQ === 'function' && localStorage.getItem('cvProjId')) || undefined, zips: zipAt.length ? zipAt : undefined, messages: apMsgs.filter(m => !m.error && m.role !== 'sys').map(m => ({ role: m.role, content: m.send || m.content, ...(m.imgs && m.imgs.length ? { imgs: m.imgs } : m.img ? { img: m.img } : {}), skillIds: m.skillIds || undefined })).slice(-40) }) });
     let r;
     const ctype = resp.headers.get('content-type') || '';
     if (ctype.includes('text/event-stream')) {

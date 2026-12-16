@@ -2032,7 +2032,7 @@ const server = http.createServer(async (req, res) => {
       } catch { }
       const msgs = (Array.isArray(body?.messages) ? body.messages : [])
         .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
-        .slice(-40).map(m => ({ role: m.role, content: m.content.slice(0, 4000), img: typeof m.img === 'string' && m.img.startsWith('data:image/') && m.img.length < 4.5 * 1024 * 1024 ? m.img : null, skillIds: Array.isArray(m.skillIds) ? m.skillIds.slice(0, 3).map(String) : [] }));
+        .slice(-40).map(m => { const okImg = (x) => typeof x === 'string' && x.startsWith('data:image/') && x.length < 4.5 * 1024 * 1024; const imgs = Array.isArray(m.imgs) ? m.imgs.filter(okImg).slice(0, 8) : []; if (!imgs.length && okImg(m.img)) imgs.push(m.img); return { role: m.role, content: m.content.slice(0, 4000), img: imgs[0] || null, imgs, skillIds: Array.isArray(m.skillIds) ? m.skillIds.slice(0, 3).map(String) : [] }; });
       if (!msgs.length || msgs[msgs.length - 1].role !== 'user') return send(res, 200, { ok: false, error: '没有收到消息' });
       const ap = activeAgent();
       if (!ap) return send(res, 200, { ok: false, error: '请先在设置 → Agent 供应商里添加并启用一个大模型 API' });
@@ -2185,7 +2185,7 @@ const server = http.createServer(async (req, res) => {
         const apiMsgs = ctxMsgs.map(m => {
           let c = m.content;
           if (m.role === 'user' && Array.isArray(m.skillIds) && m.skillIds.length) { const ns = m.skillIds.map(skName).filter(Boolean); if (ns.length) c = `【本条消息加载技能：${ns.join('、')}】\n` + c; }
-          return m.img ? { role: m.role, content: [{ type: 'text', text: c }, { type: 'image_url', image_url: { url: m.img } }] } : { role: m.role, content: c };
+          const im = (m.imgs && m.imgs.length ? m.imgs : m.img ? [m.img] : []).filter(Boolean); return im.length ? { role: m.role, content: [{ type: 'text', text: c }, ...im.map(u => ({ type: 'image_url', image_url: { url: u } }))] } : { role: m.role, content: c };
         });
         let sseMode = false;
         const sendFinal = (obj) => { if (!sseMode) return send(res, 200, obj); try { res.write('data: ' + JSON.stringify({ type: 'done', ...obj }) + '\n\n'); return res.end(); } catch { } };
