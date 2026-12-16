@@ -13,6 +13,8 @@ const CV_W = 270;
 
 const cvProjQ = () => { const id = localStorage.getItem('cvProjId') || ''; return id ? '?id=' + encodeURIComponent(id) : ''; };
 function cvSave() {
+  /* 画布未加载（用户从未进入画布视图）时拒存：防止对空 CV.nodes 的脚本操作把服务端画布覆盖掉 */
+  if (!CV.proj) return;
   clearTimeout(CV.saveTimer);
   CV.saveTimer = setTimeout(() => {
     CV.nodes.forEach(n => { const el = document.querySelector('.cv-node[data-id="' + n.id + '"]'); if (el && el.offsetWidth) { n._w = el.offsetWidth; n._h = el.offsetHeight; } });
