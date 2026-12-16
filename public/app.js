@@ -1678,7 +1678,7 @@ function apProjLabel() {
 function apSwitchProj(id) {
   if (!id) return;
   if (id !== apProjId()) { apSave(); try { localStorage.setItem('cvProjId', id); } catch { } apLoad(); }
-  apRender(); apProjLabel();
+  apRender(true); apProjLabel();
 }
 apLoad();
 try { if (localStorage.getItem(AP_STORE) && ![...Array(localStorage.length).keys()].some(i => (localStorage.key(i) || '').startsWith('apHist:'))) { localStorage.setItem('apHist:default', localStorage.getItem(AP_STORE)); localStorage.removeItem(AP_STORE); } } catch { }
@@ -1984,13 +1984,15 @@ function apMsgHtml(txt) {
   }
   return html;
 }
-function apRender() {
+function apRender(forceBottom) {
   const box = $('#apMsgs'); if (!box) return;
+  /* 智能吸底：用户在往上翻历史时不打断；只有本来就在底部（或刚发/刚开）才跟随滚动 */
+  const stick = forceBottom === true || box.scrollHeight - box.scrollTop - box.clientHeight < 120;
   const att = (m) => (typeof m.imgs === 'number' ? `<div class="ap-att">🖼 已发送 ${m.imgs} 张图片（刷新后图片不再显示）</div>` : m.img === 1 ? `<div class="ap-att">🖼 ${esc(m.imgName || '附图')}（刷新后图片不再显示）</div>` : m.img ? `<img class="ap-thumb" src="${m.img}" data-nm="${esc(m.imgName || '附图')}">` : '') + ((m.files && m.files.filter(n => n !== m.imgName).length) ? `<div class="ap-att">📎 ${m.files.filter(n => n !== m.imgName).map(esc).join(' · ')}</div>` : '') + ((m.skills && m.skills.length) ? `<div class="ap-att">⚡ 已加载技能：${m.skills.map(esc).join(' · ')}</div>` : '');
   box.innerHTML = (apMsgs.length ? apMsgs.map((m, i) => (m.role === 'sys' ? `<div class="ap-sysnote">${esc(m.content)}</div>` : `<div class="ap-m ${m.role === 'user' ? 'me' : 'ai'}${m.meta ? ' ap-meta' : ''}">${m.meta ? '🗜 ' : ''}${att(m)}${m.think ? `<details class="ap-think"${m.streaming ? ' open' : ''}><summary>🧠 思考过程</summary><div class="ap-think-b">${esc(m.think)}</div></details>` : ''}${apMsgHtml(m.content || (m.streaming ? '…' : ''))}${m.meta || !String(m.content || '').trim() ? '' : `<button class="ap-copy" data-i="${i}" title="复制这条消息">📋</button>`}</div>`)).join('') : '<div class="ap-empty">你好，我是内置创作助手 🎨<br>写提示词、出主意、问功能都可以<br>📎 传文件 · 输入 / 加载技能</div>')
     + (apBusy ? '<div class="ap-m ai ap-typing">思考中…</div>' : '')
     + apQueue.map((q, i) => `<div class="ap-m me ap-queued"><span class="ap-qt">⏳ 排队中 · 第 ${i + 1} 条</span><br>${esc((q.t || '（附件）').slice(0, 300))}<button class="ap-qdel" data-q="${i}" title="取消这条">✕</button></div>`).join('');
-  box.scrollTop = box.scrollHeight;
+  if (stick) box.scrollTop = box.scrollHeight;
   requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
   setTimeout(() => { box.scrollTop = box.scrollHeight; }, 350);
   $$('.ap-qdel', box).forEach(b => b.onclick = () => { apQueue.splice(+b.dataset.q, 1); apRender(); });
@@ -2077,7 +2079,7 @@ async function apSend() {
   if (apBusy) {
     apQueue.push({ t, files: apFiles, skills: apSkills });
     apFiles = []; apSkills = []; apRenderPrev(); ta.value = '';
-    apRender(); toast('⏳ 已排队，本条回复完成后自动发送', 'ok');
+    apRender(true); toast('⏳ 已排队，本条回复完成后自动发送', 'ok');
     return;
   }
   let sendText = t;
@@ -2089,7 +2091,7 @@ async function apSend() {
   apFiles = []; apSkills = []; apRenderPrev();
   ta.value = '';
   apSave();
-  apBusy = true; apRender();
+  apBusy = true; apRender(true);
   const live = { role: 'assistant', content: '', think: '', streaming: true };
   const putAssistant = (content, think, err) => { if (live.streaming) { live.content = content; live.think = think || ''; live.streaming = false; if (err) live.error = true; } else apMsgs.push({ role: 'assistant', content, think: think || '', ...(err ? { error: true } : {}) }); };
   try {
@@ -2097,7 +2099,7 @@ async function apSend() {
     let r;
     const ctype = resp.headers.get('content-type') || '';
     if (ctype.includes('text/event-stream')) {
-      apMsgs.push(live); apRender();
+      apMsgs.push(live); apRender(true);
       const rd2 = resp.body.getReader(); const dec2 = new TextDecoder(); let s2 = '', fin = null, lastR = 0;
       for (;;) {
         const { done, value } = await rd2.read(); if (done) break;
